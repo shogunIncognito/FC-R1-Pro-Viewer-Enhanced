@@ -10,7 +10,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import com.r1proviewer.app.download.Downloads
 import com.r1proviewer.app.net.ConnState
+import com.r1proviewer.app.net.MenuItem
 import com.r1proviewer.app.net.DeviceConnection
 import com.r1proviewer.app.net.NovatekApi
 import com.r1proviewer.app.net.VideoFile
@@ -40,6 +42,19 @@ data class ListUi(
     val busy: String? = null,
     /** Espacio libre en la memoria del intercomunicador (cmd 3017). */
     val freeBytes: Long? = null,
+)
+
+data class SettingsUi(
+    val loading: Boolean = false,
+    val error: String? = null,
+    val busy: String? = null,
+    val values: Map<Int, Int> = emptyMap(),
+    val menu: List<MenuItem> = emptyList(),
+    val rawMenu: String = "",
+    val firmware: String? = null,
+    val freeBytes: Long? = null,
+    val battery: String? = null,
+    val card: String? = null,
 )
 
 sealed interface ClipState {
@@ -103,6 +118,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun installUpdate(apk: java.io.File) = updater.install(apk)
 
     init {
+        Downloads.init(app)
         checkForUpdate(silent = true)
         conn.start()
         // Cada vez que la conexión pasa a "lista", se (re)carga la lista de videos.
@@ -197,6 +213,107 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ------------------------------------------------------------------ Ajustes del intercomunicador
+
+    private val _settings = MutableStateFlow(SettingsUi())
+    val settings: StateFlow<SettingsUi> = _settings.asStateFlow()
+
+    private suspend fun <T> quiet(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    fun loadSettings() {
+        if (_settings.value.loading) return
+        _settings.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val values = api.currentValues()
+                val (menu, raw) = quiet { api.menu() } ?: (emptyList<MenuItem>() to "")
+                _settings.update {
+                    it.copy(
+                        loading = false, values = values, menu = menu, rawMenu = raw,
+                        firmware = quiet { api.cmd(3012).string },
+                        freeBytes = quiet { api.cmd(3017).value?.toLongOrNull() },
+                        battery = quiet { api.cmd(3019).value },
+                        card = quiet { api.cmd(3024).value },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _settings.update { it.copy(loading = false, error = friendlyError(e)) }
+            }
+        }
+    }
+
+    /** Cambia un ajuste y vuelve a leer 3014 para confirmar que quedó aplicado. */
+    fun applySetting(cmd: Int, par: Int, label: String) {
+        viewModelScope.launch {
+            _settings.update { it.copy(busy = "Aplicando…") }
+            try {
+                val r = api.cmd(cmd, par = par)
+                val values = api.currentValues()
+                _settings.update { it.copy(values = values, busy = null) }
+                toast(
+                    when {
+                        values[cmd] == par -> "✔ Ajustado: $label"
+                        r.ok -> "El equipo aceptó el cambio pero aún muestra otro valor; refresca en unos segundos."
+                        else -> "El intercomunicador rechazó el cambio (Status ${r.status})."
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _settings.update { it.copy(busy = null) }
+                toast(friendlyError(e))
+            }
+        }
+    }
+
+    fun syncDateTime() {
+        viewModelScope.launch {
+            val now = LocalDateTime.now()
+            try {
+                val d = api.cmd(3005, str = now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")))
+                val t = api.cmd(3006, str = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")))
+                toast(if (d.ok && t.ok) "✔ Fecha y hora sincronizadas con el teléfono" else "Respuesta: fecha=${d.status}, hora=${t.status}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast(friendlyError(e))
+            }
+        }
+    }
+
+    /** ⚠️ Peligroso: la interfaz pide doble confirmación antes de llamar estos. */
+    fun dangerous(cmd: Int, label: String) {
+        viewModelScope.launch {
+            _settings.update { it.copy(busy = "$label…") }
+            try {
+                val r = api.cmd(cmd, par = if (cmd == 3010) 1 else null)
+                toast(if (r.ok) "✔ $label: hecho" else "$label: el equipo respondió Status ${r.status}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast(friendlyError(e))
+            }
+            _settings.update { it.copy(busy = null) }
+            loadSettings()
+            refresh()
+        }
+    }
+
+    // ------------------------------------------------------------------ Descargas
+
+    fun download(files: List<VideoFile>) {
+        Downloads.enqueue(getApplication(), files)
+        toast(if (files.size == 1) "Descargando ${files[0].name}…" else "${files.size} videos en cola de descarga")
+    }
+
     // ------------------------------------------------------------------ Fotos y clips para compartir
 
     val shareDir: File = File(app.cacheDir, "share").apply {
@@ -286,118 +403,84 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Diagnóstico COMPACTO (el chat corta los textos de más de ~5.000 caracteres). */
     private suspend fun diagnostics(out: (String) -> Unit) {
-        out("R1 Pro Viewer ${BuildConfig.VERSION_NAME} · diagnóstico ${LocalDateTime.now().withNano(0)}")
-        out("Teléfono: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-        out("Red: ${conn.describe()}")
-        out("Estado: ${conn.state.value}")
+        out("R1 Pro Viewer ${BuildConfig.VERSION_NAME} · ${LocalDateTime.now().withNano(0)}")
+        out("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} · ${conn.state.value.javaClass.simpleName}")
 
-        // 1) Comandos de solo lectura
-        // (3002 y 3014 ya se recogieron en el diagnóstico anterior; se omiten para acortar.)
-        val cmds = listOf(
-            3016 to "heartbeat",
-            3012 to "versión firmware",
-            3017 to "espacio libre",
-            3019 to "batería",
-        )
-        for ((c, label) in cmds) {
-            out("\n== cmd $c ($label) ==")
-            try {
-                val r = api.probe("/?custom=1&cmd=$c", maxBytes = 64_000)
-                out("HTTP ${r.code}")
-                out(r.text().take(15_000))
-            } catch (e: Exception) {
-                out("ERROR: ${friendlyError(e)}")
-            }
+        suspend fun short(c: Int): String = try {
+            val r = api.cmd(c)
+            "Status=${r.status}" + (r.value?.let { " Value=$it" } ?: "") + (r.string?.let { " String=$it" } ?: "")
+        } catch (e: Exception) {
+            "ERROR ${e.javaClass.simpleName}"
+        }
+        out("3012 ${short(3012)} | 3017 ${short(3017)} | 3019 ${short(3019)} | 3024 ${short(3024)}")
+
+        // Menú del firmware: es lo que necesito para los ajustes.
+        out("\n== 3031 menú ==")
+        try {
+            val (menu, raw) = api.menu()
+            if (menu.isEmpty()) out("Sin ítems reconocidos. Crudo:\n" + raw.take(1500))
+            menu.forEach { m -> out("${m.cmd} ${m.name}: " + m.options.joinToString(" ") { "${it.index}=${it.id}" }) }
+        } catch (e: Exception) {
+            out("ERROR: ${friendlyError(e)}")
+        }
+        out("\n== 3030 ==")
+        try {
+            out(api.probe("/?custom=1&cmd=3030", maxBytes = 3000).text().replace(Regex("\\s+"), " ").take(600))
+        } catch (e: Exception) {
+            out("ERROR: ${friendlyError(e)}")
         }
 
-        // 2) Carpetas
-        for (dir in listOf("/Novatek/", "/Novatek/Movie/")) {
-            out("\n== Carpeta $dir ==")
-            try {
-                val r = api.probe(dir, maxBytes = 200_000)
-                val links = Regex("href=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
-                    .findAll(r.text()).map { it.groupValues[1] }.distinct().toList()
-                out("HTTP ${r.code}, ${links.size} enlaces (muestra):")
-                links.take(4).forEach { out("  $it") }
-            } catch (e: Exception) {
-                out("ERROR: ${friendlyError(e)}")
-            }
-        }
-
-        // 3) Lista de archivos
-        out("\n== Lista de archivos (cmd 3015) ==")
         val files = try {
             api.listFiles()
         } catch (e: Exception) {
-            out("ERROR: ${friendlyError(e)}"); return
+            out("3015 ERROR: ${friendlyError(e)}"); return
         }
-        out("${files.size} archivos, ${files.sumOf { it.size } / 1_000_000} MB en total")
-        out("Carpetas: ${files.groupingBy { it.folder }.eachCount()}")
-        out("Valores ATTR: ${files.groupingBy { it.attr }.eachCount()}")
-        val f = files.firstOrNull { it.size > 8_000_000 } ?: files.firstOrNull() ?: run {
-            out("No hay archivos para probar descarga/miniatura."); return
-        }
-        out("Archivo de prueba: ${f.name} (${f.size} bytes) → ${f.urlPath}")
+        out("\n${files.size} archivos · ATTR ${files.groupingBy { it.attr }.eachCount()}")
+        val f = files.firstOrNull { it.size > 8_000_000 } ?: files.firstOrNull() ?: return
+        out("Prueba con ${f.name} (${f.size / 1_000_000} MB)")
 
-        // 4) ¿Soporta Range? (imprescindible para adelantar el video y reanudar descargas)
-        out("\n== Prueba Range (bytes=0-1023) ==")
         try {
             val r = api.probe(f.urlPath, mapOf("Range" to "bytes=0-1023"), maxBytes = 1024)
-            out("HTTP ${r.code}  ${if (r.code == 206) "→ ✔ SOPORTA Range" else "→ ✘ no devolvió 206"}")
-            out(r.headers.toString().trimEnd())
-            out("Átomos MP4 al inicio: ${describeAtoms(r.body)}")
+            out("Range inicio: HTTP ${r.code} ${if (r.code == 206) "✔" else "✘"} Accept-Ranges=${r.header("Accept-Ranges")} CR=${r.header("Content-Range")}")
+            out("MP4: ${describeAtoms(r.body)}")
         } catch (e: Exception) {
-            out("ERROR: ${friendlyError(e)}")
+            out("Range inicio ERROR: ${friendlyError(e)}")
         }
-        val mid = f.size / 2
-        out("\n== Prueba Range a mitad del archivo (bytes=$mid-${mid + 1023}) ==")
         try {
+            val mid = f.size / 2
             val r = api.probe(f.urlPath, mapOf("Range" to "bytes=$mid-${mid + 1023}"), maxBytes = 1024)
-            out("HTTP ${r.code}, Content-Range=${r.header("Content-Range")}, leídos ${r.body.size} bytes")
+            out("Range mitad: HTTP ${r.code} CR=${r.header("Content-Range")}")
         } catch (e: Exception) {
-            out("ERROR: ${friendlyError(e)}")
+            out("Range mitad ERROR: ${friendlyError(e)}")
         }
-
-        // 5) Velocidad aproximada (4 MB)
-        out("\n== Velocidad (primeros 4 MB) ==")
         try {
             val t0 = System.nanoTime()
             val r = api.probe(f.urlPath, mapOf("Range" to "bytes=0-4194303"), maxBytes = 4 * 1024 * 1024)
-            val secs = (System.nanoTime() - t0) / 1e9
-            val mbps = r.body.size / 1e6 / secs
-            out("HTTP ${r.code}: ${r.body.size} bytes en ${"%.1f".format(secs)} s → ${"%.2f".format(mbps)} MB/s")
-            if (mbps > 0) out("Un trozo de 760 MB tardaría ≈ ${(760 / mbps / 60).toInt()} min en descargarse")
+            val mbps = r.body.size / 1e6 / ((System.nanoTime() - t0) / 1e9)
+            out("Velocidad: ${"%.2f".format(mbps)} MB/s → 760 MB ≈ ${if (mbps > 0) (760 / mbps / 60).toInt() else -1} min")
         } catch (e: Exception) {
-            out("ERROR: ${friendlyError(e)}")
+            out("Velocidad ERROR: ${friendlyError(e)}")
         }
-
-        // 6) Miniaturas
         for (c in listOf(4001, 4002)) {
-            out("\n== Miniatura cmd $c ==")
             try {
                 val r = api.probe(f.urlPath + "?custom=1&cmd=$c", maxBytes = 600_000)
                 val jpeg = r.body.size > 2 && r.body[0] == 0xFF.toByte() && r.body[1] == 0xD8.toByte()
-                out("HTTP ${r.code}, Content-Type=${r.header("Content-Type")}, Content-Length=${r.header("Content-Length")}, " +
-                    "leídos ${r.body.size} bytes, ${if (jpeg) "✔ es JPEG" else "✘ NO es JPEG"}")
-                if (!jpeg) out(r.text().take(500))
+                out("Miniatura $c: HTTP ${r.code} ${r.body.size} B ${if (jpeg) "✔ JPEG" else "✘ " + r.text().take(120).replace(Regex("\\s+"), " ")}")
             } catch (e: Exception) {
-                out("ERROR: ${friendlyError(e)}")
+                out("Miniatura $c ERROR: ${friendlyError(e)}")
             }
         }
-
-        // 7) Miniatura alternativa: fotograma sacado del video
-        out("\n== Miniatura por fotograma del video ==")
         try {
             val t0 = System.nanoTime()
             val jpg = api.extractFrame(f)
-            val secs = (System.nanoTime() - t0) / 1e9
-            out(if (jpg != null) "✔ ${jpg.size} bytes en ${"%.1f".format(secs)} s" else "✘ no se obtuvo fotograma (${"%.1f".format(secs)} s)")
+            out("Fotograma: ${if (jpg != null) "✔ ${jpg.size} B" else "✘"} en ${"%.1f".format((System.nanoTime() - t0) / 1e9)} s")
         } catch (e: Exception) {
-            out("ERROR: ${e.javaClass.simpleName}: ${e.message}")
+            out("Fotograma ERROR: ${e.javaClass.simpleName}: ${e.message}")
         }
-        out("Último error de miniaturas en la lista: ${thumbs.lastError ?: "ninguno"}")
-        out("\n== Último borrado ==\n${lastDeleteLog ?: "(ninguno en esta sesión)"}")
+        out("Últ. error miniaturas: ${thumbs.lastError ?: "ninguno"}")
+        out("Últ. borrado: ${lastDeleteLog?.replace("\n", " | ") ?: "ninguno"}")
     }
 
     override fun onCleared() {

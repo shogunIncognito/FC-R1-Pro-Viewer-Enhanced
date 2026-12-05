@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
@@ -17,6 +19,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
+import androidx.media3.exoplayer.SeekParameters
+import com.r1proviewer.app.download.DlStatus
+import com.r1proviewer.app.download.Downloads
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -100,10 +109,18 @@ private fun fmtPos(ms: Long): String {
  * [files] en orden cronológico (antiguo → reciente): ⏮/⏭ van al trozo anterior/siguiente
  * y al terminar un trozo sigue con el siguiente automáticamente.
  */
+private val SmallPad = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerScreen(files: List<VideoFile>, startIndex: Int, vm: AppViewModel, onBack: () -> Unit) {
+fun PlayerScreen(
+    files: List<VideoFile>,
+    startIndex: Int,
+    vm: AppViewModel,
+    startDownload: (List<VideoFile>) -> Unit,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
@@ -120,7 +137,13 @@ fun PlayerScreen(files: List<VideoFile>, startIndex: Int, vm: AppViewModel, onBa
     var frameFile by remember { mutableStateOf<File?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val clipState by vm.clip.collectAsStateWithLifecycle()
+    val dlStatus by Downloads.status.collectAsStateWithLifecycle()
+    val downloaded by Downloads.downloaded.collectAsStateWithLifecycle()
     val current = playlist.getOrNull(index)
+    var position by remember { mutableLongStateOf(0L) }
+    var lastScrub by remember { mutableLongStateOf(0L) }
+    var seekHint by remember { mutableStateOf<Pair<Boolean, Int>?>(null) } // (adelante?, segundos acumulados)
+    var seekHintNonce by remember { mutableIntStateOf(0) }
 
     val player = remember {
         // Streaming progresivo por el cliente HTTP vinculado al Wi-Fi del intercomunicador.
@@ -175,6 +198,24 @@ fun PlayerScreen(files: List<VideoFile>, startIndex: Int, vm: AppViewModel, onBa
         }
     }
 
+    // Posición del cabezal (para la línea de tiempo) y bucle del tramo en modo clip.
+    LaunchedEffect(clipMode) {
+        while (true) {
+            position = player.currentPosition
+            if (clipMode && player.isPlaying && player.currentPosition >= clipEnd) {
+                player.pause()
+                player.seekTo(clipStart)
+            }
+            delay(100)
+        }
+    }
+    LaunchedEffect(seekHintNonce) {
+        if (seekHint != null) {
+            delay(700)
+            seekHint = null
+        }
+    }
+
     BackHandler {
         when {
             clipMode -> clipMode = false
@@ -223,6 +264,17 @@ fun PlayerScreen(files: List<VideoFile>, startIndex: Int, vm: AppViewModel, onBa
         clipMode = false
     }
 
+    /** Doble toque: izquierda −10 s, derecha +10 s (se acumula si se repite). */
+    fun seekBy(forward: Boolean) {
+        val dur = player.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        val target = (player.currentPosition + if (forward) 10_000 else -10_000).coerceIn(0, dur)
+        player.setSeekParameters(SeekParameters.EXACT)
+        player.seekTo(target)
+        val prev = seekHint
+        seekHint = forward to (if (prev != null && prev.first == forward) prev.second + 10 else 10)
+        seekHintNonce++
+    }
+
     fun deleteCurrent() {
         val f = current ?: return
         val i = index
@@ -243,27 +295,72 @@ fun PlayerScreen(files: List<VideoFile>, startIndex: Int, vm: AppViewModel, onBa
 
     @Composable
     fun ActionButtons() {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = ::captureFrame) { Text("📷 Foto") }
-            FilledTonalButton(onClick = ::startClipMode) { Text("✂️ Clip") }
-            FilledTonalButton(onClick = { confirmDelete = true }) { Text("🗑️ Borrar") }
+        val f = current
+        val dl = f?.let { dlStatus[it.fpath] }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilledTonalButton(onClick = ::captureFrame, contentPadding = SmallPad) { Text("📷 Foto") }
+            FilledTonalButton(onClick = ::startClipMode, contentPadding = SmallPad) { Text("✂️ Clip") }
+            FilledTonalButton(
+                onClick = { f?.let { startDownload(listOf(it)) } },
+                enabled = f != null && dl == null && f.name !in downloaded,
+                contentPadding = SmallPad,
+            ) {
+                Text(
+                    when {
+                        f != null && f.name in downloaded -> "✔ Bajado"
+                        dl is DlStatus.Running -> "⬇ ${(dl.progress * 100).toInt()} %"
+                        dl != null -> "⬇ En cola"
+                        else -> "⬇ Bajar"
+                    },
+                )
+            }
+            FilledTonalButton(onClick = { confirmDelete = true }, contentPadding = SmallPad) { Text("🗑️") }
         }
     }
 
     @Composable
     fun ClipPanel() {
-        Column(Modifier.fillMaxWidth().padding(8.dp)) {
+        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: (current?.durationSec ?: 600) * 1000
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth()) {
+                Text(fmtPos(clipStart), color = Color(0xFFFFC107), modifier = Modifier.weight(1f))
+                Text("✂️ ${fmtPos((clipEnd - clipStart).coerceAtLeast(0))}", color = Color.White, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                Text(fmtPos(clipEnd), color = Color(0xFFFFC107), modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+            }
+            ClipTimeline(
+                durationMs = dur,
+                startMs = clipStart,
+                endMs = clipEnd,
+                positionMs = position,
+                maxLengthMs = MAX_CLIP_MS,
+                onChange = { s, e, h ->
+                    clipStart = s; clipEnd = e
+                    // Previsualización mientras se arrastra (búsqueda rápida a fotograma clave)
+                    val now = System.currentTimeMillis()
+                    if (now - lastScrub > 150) {
+                        lastScrub = now
+                        player.pause()
+                        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                        player.seekTo(if (h == ClipHandle.END) e else s)
+                    }
+                },
+                onDragEnd = { h ->
+                    player.setSeekParameters(SeekParameters.EXACT)
+                    player.seekTo(if (h == ClipHandle.END) clipEnd else clipStart)
+                },
+                onSeek = { player.seekTo(it) },
+            )
             Text(
-                "Mueve el video con la barra y marca inicio y fin (máx. 3 min). " +
-                    "Duración: ${fmtPos((clipEnd - clipStart).coerceAtLeast(0))}",
+                "Arrastra las manijas amarillas o el tramo completo · máx. 3 min",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
+                color = Color(0xFFBDBDBD),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { clipStart = player.currentPosition }) { Text("Inicio ${fmtPos(clipStart)}") }
-                OutlinedButton(onClick = { clipEnd = player.currentPosition }) { Text("Fin ${fmtPos(clipEnd)}") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    player.setSeekParameters(SeekParameters.EXACT)
+                    player.seekTo(clipStart)
+                    player.play()
+                }) { Text("▶ Ver tramo") }
                 TextButton(onClick = { clipMode = false }) { Text("Cancelar") }
                 Button(onClick = ::createClip) { Text("Crear clip") }
             }
@@ -304,6 +401,29 @@ fun PlayerScreen(files: List<VideoFile>, startIndex: Int, vm: AppViewModel, onBa
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
                             controlsVisible = v == View.VISIBLE
                         })
+                        // Toque: mostrar/ocultar controles (o play/pausa en modo clip).
+                        // Doble toque: izquierda −10 s / derecha +10 s.
+                        val pv = this
+                        val detector = GestureDetector(it, object : GestureDetector.SimpleOnGestureListener() {
+                            override fun onDown(e: MotionEvent) = true
+                            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                                when {
+                                    !pv.useController -> if (player.isPlaying) player.pause() else player.play()
+                                    pv.isControllerFullyVisible -> pv.hideController()
+                                    else -> pv.showController()
+                                }
+                                return true
+                            }
+                            override fun onDoubleTap(e: MotionEvent): Boolean {
+                                seekBy(forward = e.x > pv.width / 2f)
+                                return true
+                            }
+                        })
+                        setOnTouchListener { v, ev ->
+                            detector.onTouchEvent(ev)
+                            if (ev.action == MotionEvent.ACTION_UP) v.performClick()
+                            true
+                        }
                         // Botón ⛶: alterna horizontal (pantalla completa) / vertical.
                         setFullscreenButtonClickListener { full ->
                             activity?.requestedOrientation =
@@ -313,13 +433,40 @@ fun PlayerScreen(files: List<VideoFile>, startIndex: Int, vm: AppViewModel, onBa
                         playerView = this
                     }
                 },
-                update = { it.setFullscreenButtonState(landscape) },
+                update = {
+                    it.setFullscreenButtonState(landscape)
+                    // En modo clip se ocultan los controles normales: manda la línea de tiempo.
+                    if (it.useController == clipMode) {
+                        it.useController = !clipMode
+                        if (clipMode) it.hideController()
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
-            // En horizontal, las acciones flotan arriba mientras se ven los controles.
-            if (landscape && (controlsVisible || clipMode)) {
+            seekHint?.let { (fwd, secs) ->
+                Box(
+                    Modifier.fillMaxSize().padding(horizontal = 48.dp),
+                    contentAlignment = if (fwd) Alignment.CenterEnd else Alignment.CenterStart,
+                ) {
+                    Surface(color = Color.Black.copy(alpha = 0.5f), shape = RoundedCornerShape(50)) {
+                        Text(
+                            if (fwd) "$secs s ⏩" else "⏪ $secs s",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+            // En horizontal: el editor de clip flota abajo; las acciones, arriba con los controles.
+            if (landscape && clipMode) {
+                Surface(color = Color.Black.copy(alpha = 0.6f), modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    ClipPanel()
+                }
+            }
+            if (landscape && controlsVisible && !clipMode) {
                 Surface(color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-                    if (clipMode) ClipPanel() else Row(
+                    Row(
                         Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

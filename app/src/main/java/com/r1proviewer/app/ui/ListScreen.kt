@@ -29,6 +29,9 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import com.r1proviewer.app.download.DlStatus
+import com.r1proviewer.app.download.Downloads
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -87,11 +90,20 @@ fun formatDuration(sec: Long): String = when {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ListScreen(vm: AppViewModel, onOpen: (VideoFile) -> Unit, onDiagnostics: () -> Unit, onAbout: () -> Unit) {
+fun ListScreen(
+    vm: AppViewModel,
+    onOpen: (VideoFile) -> Unit,
+    onDiagnostics: () -> Unit,
+    onAbout: () -> Unit,
+    onSettings: () -> Unit,
+    startDownload: (List<VideoFile>) -> Unit,
+) {
     val conn by vm.conn.state.collectAsStateWithLifecycle()
     val ui by vm.list.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val selecting = selected.isNotEmpty()
+    val dlStatus by Downloads.status.collectAsStateWithLifecycle()
+    val downloaded by Downloads.downloaded.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
 
     BackHandler(enabled = selecting) { vm.clearSelection() }
@@ -112,6 +124,7 @@ fun ListScreen(vm: AppViewModel, onOpen: (VideoFile) -> Unit, onDiagnostics: () 
                     },
                     actions = {
                         TextButton(onClick = { vm.setSelected(ui.files.orEmpty(), true) }) { Text("Todos") }
+                        TextButton(onClick = { startDownload(selFiles); vm.clearSelection() }) { Text("⬇ Bajar") }
                         IconButton(onClick = { confirmDelete = true }, enabled = ui.busy == null) {
                             Icon(Icons.Default.Delete, "Borrar seleccionados")
                         }
@@ -122,6 +135,7 @@ fun ListScreen(vm: AppViewModel, onOpen: (VideoFile) -> Unit, onDiagnostics: () 
                     title = { Text("R1 Pro Viewer") },
                     actions = {
                         IconButton(onClick = vm::refresh) { Icon(Icons.Default.Refresh, "Refrescar lista") }
+                        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Ajustes del intercomunicador") }
                         IconButton(onClick = onDiagnostics) { Icon(Icons.Default.Build, "Diagnóstico") }
                         IconButton(onClick = onAbout) { Icon(Icons.Default.Info, "Acerca de") }
                     },
@@ -132,6 +146,7 @@ fun ListScreen(vm: AppViewModel, onOpen: (VideoFile) -> Unit, onDiagnostics: () 
         Column(Modifier.padding(pad).fillMaxSize()) {
             UpdatePanel(vm, showUpToDate = false)
             ConnectionBanner(conn, ui, onReconnect = vm::reconnect)
+            DownloadsBanner(dlStatus, ui.files.orEmpty())
             if (ui.loading || ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             ui.busy?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
             ui.error?.let { msg ->
@@ -144,7 +159,7 @@ fun ListScreen(vm: AppViewModel, onOpen: (VideoFile) -> Unit, onDiagnostics: () 
                 files == null -> CenterText(if (ui.loading) "Cargando lista de videos…" else "Esperando conexión con el intercomunicador…")
                 files.isEmpty() -> CenterText("No hay videos en la memoria del intercomunicador.")
                 else -> FileList(
-                    files, vm.thumbs, selected,
+                    files, vm.thumbs, selected, dlStatus, downloaded,
                     onClick = { f -> if (selecting) vm.toggleSelected(f) else onOpen(f) },
                     onLongClick = vm::toggleSelected,
                     onDayClick = { items ->
@@ -241,6 +256,8 @@ private fun FileList(
     files: List<VideoFile>,
     thumbs: Thumbnails,
     selected: Set<String>,
+    dlStatus: Map<String, DlStatus>,
+    downloaded: Set<String>,
     onClick: (VideoFile) -> Unit,
     onLongClick: (VideoFile) -> Unit,
     onDayClick: (List<VideoFile>) -> Unit,
@@ -253,7 +270,7 @@ private fun FileList(
                 DayHeader(day, items, selecting, allSelected = items.all { it.fpath in selected }) { onDayClick(items) }
             }
             items(items, key = { it.fpath }) { f ->
-                FileRow(f, thumbs, selecting, f.fpath in selected, onClick, onLongClick)
+                FileRow(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick)
                 HorizontalDivider()
             }
         }
@@ -287,6 +304,8 @@ private fun FileRow(
     thumbs: Thumbnails,
     selecting: Boolean,
     isSelected: Boolean,
+    dl: DlStatus?,
+    isDownloaded: Boolean,
     onClick: (VideoFile) -> Unit,
     onLongClick: (VideoFile) -> Unit,
 ) {
@@ -314,6 +333,16 @@ private fun FileRow(
             } else if (f.attr != 32) {
                 Text("ATTR ${f.attr}", style = MaterialTheme.typography.bodySmall)
             }
+            when (dl) {
+                is DlStatus.Running -> {
+                    Text("⬇ ${(dl.progress * 100).toInt()} %", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    LinearProgressIndicator(progress = { dl.progress }, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+                }
+                is DlStatus.Retrying -> Text("⬇ reintentando…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                is DlStatus.Failed -> Text("⬇ falló: ${dl.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 2)
+                DlStatus.Queued -> Text("⬇ en cola", style = MaterialTheme.typography.bodySmall)
+                null -> if (isDownloaded) Text("✔ En el teléfono", style = MaterialTheme.typography.bodySmall, color = Color(0xFF2E7D32))
+            }
             if (!f.folder.equals("Movie", ignoreCase = true)) {
                 Text("Carpeta: ${f.folder}", style = MaterialTheme.typography.bodySmall)
             }
@@ -333,5 +362,29 @@ private fun Thumb(f: VideoFile, thumbs: Thumbnails, modifier: Modifier) {
         } else {
             Icon(Icons.Default.PlayArrow, null, tint = Color(0xFFB0BEC5))
         }
+    }
+}
+
+/** Resumen de descargas activas arriba de la lista. */
+@Composable
+private fun DownloadsBanner(status: Map<String, DlStatus>, files: List<VideoFile>) {
+    if (status.isEmpty()) return
+    val context = LocalContext.current
+    val running = status.entries.firstOrNull { it.value is DlStatus.Running || it.value is DlStatus.Retrying }
+    val queued = status.values.count { it == DlStatus.Queued }
+    val failed = status.values.count { it is DlStatus.Failed }
+    val name = running?.let { e -> files.firstOrNull { it.fpath == e.key }?.name ?: e.key.substringAfterLast('\\') }
+    val text = buildString {
+        when (val st = running?.value) {
+            is DlStatus.Running -> append("Descargando $name · ${(st.progress * 100).toInt()} %" +
+                if (st.bytesPerSec > 0) " · ${String.format(ES, "%.1f", st.bytesPerSec / 1e6)} MB/s" else "")
+            is DlStatus.Retrying -> append("Reintentando $name (${st.attempt}): ${st.reason}")
+            else -> append("Descargas")
+        }
+        if (queued > 0) append(" · $queued en cola")
+        if (failed > 0) append(" · $failed con error")
+    }
+    MessageCard(text + "\nSe guardan en Galería › Movies/R1ProViewer. Puedes apagar la pantalla.", isError = false) {
+        OutlinedButton(onClick = { Downloads.cancelAll(context) }) { Text("Cancelar descargas") }
     }
 }

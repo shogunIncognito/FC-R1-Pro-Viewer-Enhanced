@@ -104,6 +104,15 @@ class NovatekApi(private val conn: DeviceConnection) {
         if (isJpeg && bytes.size < 1_000_000) bytes else null
     }
 
+    /** Valores actuales de todos los ajustes (cmd 3014). */
+    suspend fun currentValues(): Map<Int, Int> = parseCurrentValues(getText("/?custom=1&cmd=3014"))
+
+    /** Menú del firmware con las opciones de cada ajuste (cmd 3031). Vacío si no lo soporta. */
+    suspend fun menu(): Pair<List<MenuItem>, String> {
+        val raw = getText("/?custom=1&cmd=3031")
+        return parseMenu(raw) to raw
+    }
+
     /**
      * Borra un archivo. 1º cmd 4003 (soportado según 3002); si no responde Status 0, usa el enlace
      * "?del=1" que muestra el explorador web del intercomunicador. Quien llama debe confirmar

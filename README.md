@@ -46,8 +46,9 @@ pero la licencia es "todos los derechos reservados" y la llave de firma sigue si
 | a. Conexión forzada al Wi-Fi sin internet + lista agrupada por día | ✅ |
 | b. Miniaturas (cmd 4001; si falla, un fotograma del video) | ✅ (falta confirmar) |
 | c. Reproducción en streaming, pantalla completa, ⏮/⏭ entre trozos (continúa sola) | ✅ |
-| Foto del fotograma (resolución real) y clip recortado (máx. 3 min, 1080p) para compartir o guardar | ✅ (falta probar) |
+| Doble toque a izquierda/derecha para ±10 s | ✅ |
+| Foto del fotograma y clip con editor de línea de tiempo tipo CapCut (máx. 3 min, 1080p) | ✅ (falta probar) |
 | Diagnóstico automático | ✅ |
-| d. Descargas en segundo plano con reanudación | pendiente |
+| d. Descargas en segundo plano (servicio + notificación, reanuda con Range, a Movies/R1ProViewer) | ✅ (falta probar) |
 | e. Borrar (uno o varios; cmd 4003 con respaldo `?del=1`, confirmado volviendo a pedir la lista) | ✅ (falta probar) |
-| f. Ajustes del intercomunicador | pendiente de los resultados de cmd 3002/3014 y de PCAPdroid |
+| f. Ajustes (3014 + menú 3031, sincronizar hora, formatear/reset con doble confirmación) | ✅ (falta confirmar las opciones) |
