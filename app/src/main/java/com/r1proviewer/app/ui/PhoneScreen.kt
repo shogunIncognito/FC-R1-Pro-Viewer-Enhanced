@@ -127,6 +127,10 @@ suspend fun queryLocalMedia(context: Context): List<LocalMedia> = withContext(Di
     out.sortedByDescending { it.addedEpochSec }
 }
 
+/** Busca en la galería un video descargado por su nombre (p. ej. 20261204182045_000412.MP4). */
+suspend fun findLocalVideo(context: Context, name: String): LocalMedia? =
+    queryLocalMedia(context).firstOrNull { it.isVideo && it.name.equals(name, ignoreCase = true) }
+
 @kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun PhoneScreen(onPlay: (LocalMedia) -> Unit, bottomBar: @Composable () -> Unit) {

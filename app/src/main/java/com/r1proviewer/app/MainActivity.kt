@@ -35,6 +35,12 @@ import com.r1proviewer.app.ui.ListScreen
 import com.r1proviewer.app.ui.PlayerScreen
 import com.r1proviewer.app.ui.SettingsScreen
 import com.r1proviewer.app.ui.R1Theme
+import com.r1proviewer.app.ui.StatsScreen
+import com.r1proviewer.app.ui.AppSettingsScreen
+import com.r1proviewer.app.ui.OnboardingScreen
+import com.r1proviewer.app.ui.findLocalVideo
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.r1proviewer.app.ui.AppIcon
 import com.r1proviewer.app.ui.LiveScreen
 import com.r1proviewer.app.ui.LocalMedia
@@ -63,6 +69,9 @@ private sealed interface Screen {
     data object Phone : Screen
     data class LocalPlay(val media: LocalMedia) : Screen
     data object Live : Screen
+    data object Stats : Screen
+    data object AppSettings : Screen
+    data object Guide : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -72,8 +81,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            R1Theme {
-                var screen by remember { mutableStateOf<Screen>(Screen.Videos) }
+            val themeMode by vm.prefs.theme.collectAsState()
+            R1Theme(themeMode) {
+                // La primera vez se muestra la guía de bienvenida.
+                var screen by remember {
+                    mutableStateOf<Screen>(if (vm.prefs.onboardingDone.value) Screen.Videos else Screen.Guide)
+                }
+                val scope = rememberCoroutineScope()
 
                 // Descargar: la 1ª vez pide permiso de notificaciones (para ver el progreso);
                 // si se niega, descarga igual.
@@ -135,6 +149,12 @@ class MainActivity : ComponentActivity() {
                         Screen.Phone -> PhoneScreen(onPlay = { screen = Screen.LocalPlay(it) }, bottomBar = bottomBar)
                         is Screen.LocalPlay -> LocalPlayerScreen(s.media) { screen = Screen.Phone }
                         Screen.Live -> LiveScreen(vm) { screen = Screen.Videos }
+                        Screen.Stats -> StatsScreen(vm) { screen = Screen.Videos }
+                        Screen.AppSettings -> AppSettingsScreen(vm, onShowGuide = { screen = Screen.Guide }) { screen = Screen.Videos }
+                        Screen.Guide -> OnboardingScreen {
+                            vm.prefs.setOnboardingDone(true)
+                            screen = Screen.Videos
+                        }
                         Screen.Videos -> ListScreen(
                             vm,
                             onOpen = { f ->
@@ -145,6 +165,16 @@ class MainActivity : ComponentActivity() {
                             onAbout = { screen = Screen.About },
                             onSettings = { screen = Screen.Settings },
                             onLive = { screen = Screen.Live },
+                            onStats = { screen = Screen.Stats },
+                            onAppSettings = { screen = Screen.AppSettings },
+                            // Sin conexión: un video ya descargado se abre desde la galería del teléfono.
+                            onOpenLocal = { f ->
+                                scope.launch {
+                                    val local = findLocalVideo(this@MainActivity, f.name)
+                                    if (local != null) screen = Screen.LocalPlay(local)
+                                    else vm.toast("No se encontró ${f.name} en la galería del teléfono")
+                                }
+                            },
                             startDownload = startDownload,
                             bottomBar = bottomBar,
                         )

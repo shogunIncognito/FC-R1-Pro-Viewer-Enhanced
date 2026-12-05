@@ -48,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import kotlinx.coroutines.launch
 import com.r1proviewer.app.net.KNOWN_SETTINGS
+import com.r1proviewer.app.net.batteryLabel
 import com.r1proviewer.app.net.MenuOption
 import com.r1proviewer.app.net.isEditableCmd
 import com.r1proviewer.app.net.prettyOption
@@ -229,18 +230,6 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { dangerStep2 = null }) { Text("Cancelar") } },
         )
     }
-}
-
-/** cmd 3019 devuelve un NIVEL (estándar Novatek), no un porcentaje. */
-private fun batteryLabel(v: String?): String = when (v) {
-    null -> "—"
-    "0" -> "Llena"
-    "1" -> "Media"
-    "2" -> "Baja"
-    "3" -> "Casi vacía"
-    "4" -> "Agotada"
-    "5" -> "Cargando"
-    else -> "Nivel $v"
 }
 
 @Composable

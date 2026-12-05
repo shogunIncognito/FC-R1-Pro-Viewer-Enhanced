@@ -74,24 +74,19 @@ import com.r1proviewer.app.net.ConnState
 import com.r1proviewer.app.net.Trip
 import com.r1proviewer.app.net.VideoFile
 import com.r1proviewer.app.net.groupTrips
+import com.r1proviewer.app.net.recordingBytesPerSecond
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val ES = Locale.forLanguageTag("es")
 private val HOUR_FMT = DateTimeFormatter.ofPattern("HH:mm")
+private val SAVED_FMT = DateTimeFormatter.ofPattern("d MMM HH:mm", ES)
 
 fun formatSize(bytes: Long): String = when {
     bytes >= 1_000_000_000 -> String.format(ES, "%.1f GB", bytes / 1e9)
     bytes >= 10_000_000 -> String.format(ES, "%d MB", bytes / 1_000_000)
     else -> String.format(ES, "%.1f MB", bytes / 1e6)
-}
-
-/** Bytes por segundo de grabación, promediando los videos con duración real conocida. */
-fun recordingBytesPerSecond(files: List<VideoFile>): Long? {
-    val real = files.filter { !it.durationIsEstimate && it.durationSec > 30 }
-    val secs = real.sumOf { it.durationSec }
-    return if (secs > 0) (real.sumOf { it.size } / secs).takeIf { it > 0 } else null
 }
 
 fun formatDuration(sec: Long): String = when {
@@ -114,6 +109,9 @@ fun ListScreen(
     onSettings: () -> Unit,
     onLive: () -> Unit,
     startDownload: (List<VideoFile>) -> Unit,
+    onOpenLocal: (VideoFile) -> Unit = {},
+    onStats: () -> Unit = {},
+    onAppSettings: () -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
 ) {
     val conn by vm.conn.state.collectAsStateWithLifecycle()
@@ -122,7 +120,18 @@ fun ListScreen(
     val selecting = selected.isNotEmpty()
     val dlStatus by Downloads.status.collectAsStateWithLifecycle()
     val downloaded by Downloads.downloaded.collectAsStateWithLifecycle()
+    val wish by Downloads.wish.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
+    // Sin conexión se muestra la lista guardada; los videos no descargados se pueden "marcar".
+    val offline = ui.offlineSince != null || conn !is ConnState.Ready
+    var askWish by remember { mutableStateOf<VideoFile?>(null) }
+    val openVideo: (VideoFile) -> Unit = { f ->
+        when {
+            !offline -> onOpen(f)
+            f.name in downloaded -> onOpenLocal(f)
+            else -> askWish = f
+        }
+    }
     val dayFilter by vm.dayFilter.collectAsStateWithLifecycle()
     var showCalendar by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -149,10 +158,13 @@ fun ListScreen(
                     },
                     actions = {
                         TextButton(onClick = { vm.setSelected(visible.orEmpty(), true) }) { Text("Todos") }
-                        IconButton(onClick = { startDownload(selFiles); vm.clearSelection() }) {
-                            AppIcon(R.drawable.ic_download, "Descargar seleccionados")
+                        IconButton(onClick = {
+                            if (offline) vm.markForDownload(selFiles) else startDownload(selFiles)
+                            vm.clearSelection()
+                        }) {
+                            AppIcon(R.drawable.ic_download, if (offline) "Descargar al conectar" else "Descargar seleccionados")
                         }
-                        IconButton(onClick = { confirmDelete = true }, enabled = ui.busy == null) {
+                        if (!offline) IconButton(onClick = { confirmDelete = true }, enabled = ui.busy == null) {
                             AppIcon(R.drawable.ic_delete, "Borrar seleccionados")
                         }
                     },
@@ -185,6 +197,16 @@ fun ListScreen(
                                     onClick = { menuOpen = false; onLive() },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Estadísticas") },
+                                    leadingIcon = { AppIcon(R.drawable.ic_bar_chart, null) },
+                                    onClick = { menuOpen = false; onStats() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Ajustes de la app") },
+                                    leadingIcon = { AppIcon(R.drawable.ic_tune, null) },
+                                    onClick = { menuOpen = false; onAppSettings() },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Diagnóstico") },
                                     leadingIcon = { AppIcon(R.drawable.ic_build, null) },
                                     onClick = { menuOpen = false; onDiagnostics() },
@@ -205,7 +227,7 @@ fun ListScreen(
         Column(Modifier.padding(pad).fillMaxSize().animateContentSize()) {
             if (ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             UpdatePanel(vm, showUpToDate = false)
-            ConnectionNotice(conn, onReconnect = vm::reconnect)
+            ConnectionNotice(conn, hasSavedList = ui.files != null, onReconnect = vm::reconnect)
             DownloadsBanner(dlStatus, ui.files.orEmpty())
             ui.busy?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall) }
             ui.error?.let { msg ->
@@ -241,8 +263,8 @@ fun ListScreen(
                 // Deslizar hacia abajo para refrescar la lista.
                 else -> PullToRefreshBox(isRefreshing = ui.loading, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
                     FileList(
-                        files, vm.thumbs, selected, dlStatus, downloaded,
-                        onClick = { f -> if (selecting) vm.toggleSelected(f) else onOpen(f) },
+                        files, vm.thumbs, selected, dlStatus, downloaded, wish, online = !offline,
+                        onClick = { f -> if (selecting) vm.toggleSelected(f) else openVideo(f) },
                         onLongClick = vm::toggleSelected,
                         onDayClick = { items ->
                             if (selecting) vm.setSelected(items, !items.all { it.fpath in selected })
@@ -261,6 +283,25 @@ fun ListScreen(
             onPick = { vm.setDayFilter(it); showCalendar = false },
             onClear = { vm.setDayFilter(null); showCalendar = false },
             onDismiss = { showCalendar = false },
+        )
+    }
+
+    askWish?.let { f ->
+        AlertDialog(
+            onDismissRequest = { askWish = null },
+            icon = { AppIcon(R.drawable.ic_wifi_off, null) },
+            title = { Text("Sin conexión") },
+            text = {
+                Text(
+                    if (f.fpath in wish) "Este video ya está marcado: se descargará solo la próxima vez que te conectes al intercomunicador."
+                    else "Este video está en el intercomunicador y no lo tienes en el teléfono. ¿Lo marco para que se descargue solo la próxima vez que te conectes?",
+                )
+            },
+            confirmButton = {
+                if (f.fpath in wish) TextButton(onClick = { vm.unmarkForDownload(f); askWish = null }) { Text("Quitar marca") }
+                else Button(onClick = { vm.markForDownload(listOf(f)); askWish = null }) { Text("Descargar al conectar") }
+            },
+            dismissButton = { TextButton(onClick = { askWish = null }) { Text("Cerrar") } },
         )
     }
 
@@ -289,6 +330,11 @@ fun ListScreen(
 /** Estado de conexión compacto bajo el título: "● Conectado · 119 videos · 605 MB (≈ 8 min)". */
 @Composable
 private fun ConnectionPill(state: ConnState, ui: ListUi) {
+    if (state !is ConnState.Ready && ui.offlineSince != null && state !is ConnState.Checking) {
+        val at = java.time.Instant.ofEpochMilli(ui.offlineSince).atZone(java.time.ZoneId.systemDefault())
+        StatusPill("Sin conexión · lista del ${at.format(SAVED_FMT)}", MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
     when (state) {
         ConnState.Ready -> {
             val parts = buildList {
@@ -310,11 +356,17 @@ private fun ConnectionPill(state: ConnState, ui: ListUi) {
 
 /** Ayuda solo cuando NO hay conexión. */
 @Composable
-private fun ConnectionNotice(state: ConnState, onReconnect: () -> Unit) {
+private fun ConnectionNotice(state: ConnState, hasSavedList: Boolean, onReconnect: () -> Unit) {
     val context = LocalContext.current
     val openWifi = { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
     when (state) {
-        ConnState.Searching -> NoticeCard(
+        ConnState.Searching -> if (hasSavedList) NoticeCard(
+            R.drawable.ic_wifi_off,
+            "Viendo tu última lista guardada",
+            "Los videos que ya descargaste se pueden ver; los demás se pueden marcar para bajarlos al conectarte.",
+        ) {
+            TextButton(onClick = openWifi) { Text("Conectar") }
+        } else NoticeCard(
             R.drawable.ic_wifi_off,
             "Conecta el teléfono al intercomunicador",
             "Enciende el Wi-Fi del R1 Pro y conéctate a la red FreedConn. Si el teléfono avisa que no tiene internet, elige mantener la conexión.",
@@ -344,6 +396,8 @@ private fun FileList(
     selected: Set<String>,
     dlStatus: Map<String, DlStatus>,
     downloaded: Set<String>,
+    wish: Set<String>,
+    online: Boolean,
     onClick: (VideoFile) -> Unit,
     onLongClick: (VideoFile) -> Unit,
     onDayClick: (List<VideoFile>) -> Unit,
@@ -365,7 +419,7 @@ private fun FileList(
                 if (trip.files.size == 1) {
                     val f = trip.first
                     item(key = f.fpath) {
-                        Box(Modifier.animateItem()) { VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick) }
+                        Box(Modifier.animateItem()) { VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, wished = f.fpath in wish, online = online) }
                     }
                 } else {
                     val open = expanded[trip.id] == true
@@ -375,6 +429,7 @@ private fun FileList(
                             allSelected = trip.files.all { it.fpath in selected },
                             expanded = open,
                             downloadedCount = trip.files.count { it.name in downloaded },
+                            online = online,
                             onClick = { if (selecting) onTripToggle(trip.files) else onClick(trip.first) },
                             onLongClick = { onTripToggle(trip.files) },
                             onToggleExpand = { expanded[trip.id] = !open },
@@ -383,7 +438,7 @@ private fun FileList(
                     if (open) {
                         items(trip.files, key = { it.fpath }) { f ->
                             Box(Modifier.animateItem().padding(start = 24.dp)) {
-                                VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, compact = true)
+                                VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, compact = true, wished = f.fpath in wish, online = online)
                             }
                         }
                     }
@@ -420,6 +475,7 @@ private fun TripCard(
     allSelected: Boolean,
     expanded: Boolean,
     downloadedCount: Int,
+    online: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleExpand: () -> Unit,
@@ -427,7 +483,7 @@ private fun TripCard(
     ItemCard(selected = allSelected, onClick = onClick, onLongClick = onLongClick) {
         if (selecting) Checkbox(checked = allSelected, onCheckedChange = { onClick() })
         Box {
-            Thumb(trip.first, thumbs, Modifier.size(width = 136.dp, height = 76.dp).clip(MaterialTheme.shapes.small))
+            Thumb(trip.first, thumbs, Modifier.size(width = 136.dp, height = 76.dp).clip(MaterialTheme.shapes.small), online)
             Badge(shortDuration(trip.durationSec), Modifier.align(Alignment.BottomEnd).padding(4.dp))
             Badge("${trip.files.size}", Modifier.align(Alignment.TopStart).padding(4.dp), icon = R.drawable.ic_video_library)
         }
@@ -465,12 +521,14 @@ private fun VideoCard(
     onClick: (VideoFile) -> Unit,
     onLongClick: (VideoFile) -> Unit,
     compact: Boolean = false,
+    wished: Boolean = false,
+    online: Boolean = true,
 ) {
     ItemCard(selected = isSelected, onClick = { onClick(f) }, onLongClick = { onLongClick(f) }) {
         if (selecting) Checkbox(checked = isSelected, onCheckedChange = { onClick(f) })
         val w = if (compact) 112.dp else 136.dp
         Box {
-            Thumb(f, thumbs, Modifier.size(width = w, height = w * 9 / 16).clip(MaterialTheme.shapes.small))
+            Thumb(f, thumbs, Modifier.size(width = w, height = w * 9 / 16).clip(MaterialTheme.shapes.small), online)
             Badge((if (f.durationIsEstimate) "≈" else "") + shortDuration(f.durationSec), Modifier.align(Alignment.BottomEnd).padding(4.dp))
             if (f.readOnly) Badge("", Modifier.align(Alignment.TopStart).padding(4.dp), icon = R.drawable.ic_lock)
         }
@@ -491,7 +549,14 @@ private fun VideoCard(
                 is DlStatus.Retrying -> Text("Reintentando descarga…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                 is DlStatus.Failed -> Text("Descarga falló: ${dl.message}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 2)
                 DlStatus.Queued -> Text("En cola de descarga", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                null -> if (isDownloaded) DownloadedLabel("En el teléfono")
+                null -> when {
+                    isDownloaded -> DownloadedLabel("En el teléfono")
+                    wished -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                        AppIcon(R.drawable.ic_download, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Se descargará al conectar", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
             }
         }
     }
@@ -531,12 +596,16 @@ private fun ItemCard(
 }
 
 @Composable
-private fun Thumb(f: VideoFile, thumbs: Thumbnails, modifier: Modifier) {
+private fun Thumb(f: VideoFile, thumbs: Thumbnails, modifier: Modifier, online: Boolean = true) {
     var bmp by remember(f.name) { mutableStateOf(thumbs.cached(f)) }
     var loading by remember(f.name) { mutableStateOf(bmp == null) }
     // Solo se pide cuando la fila es visible; si se sale de pantalla, se cancela.
-    LaunchedEffect(f.name) {
-        if (bmp == null) bmp = thumbs.load(f)
+    // Se reintenta al recuperar la conexión (sin conexión solo hay las guardadas en disco).
+    LaunchedEffect(f.name, online) {
+        if (bmp == null) {
+            loading = true
+            bmp = thumbs.load(f)
+        }
         loading = false
     }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {

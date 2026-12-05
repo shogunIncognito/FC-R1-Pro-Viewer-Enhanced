@@ -91,7 +91,9 @@ import androidx.media3.ui.PlayerView
 import com.r1proviewer.app.AppLog
 import com.r1proviewer.app.AppViewModel
 import com.r1proviewer.app.ClipQuality
-import com.r1proviewer.app.ClipSegment
+import com.r1proviewer.app.net.ClipSegment
+import com.r1proviewer.app.net.segments
+import com.r1proviewer.app.net.recordingBytesPerSecond
 import com.r1proviewer.app.ClipState
 import com.r1proviewer.app.R
 import com.r1proviewer.app.download.DlStatus
@@ -359,12 +361,7 @@ fun PlayerScreen(
     /** Divide el tramo global en pedazos por trozo (si cruza de un archivo a otro). */
     fun clipSegments(): List<ClipSegment> {
         val t = trip ?: return listOfNotNull(current?.let { ClipSegment(it, clipStart, clipEnd) })
-        return t.files.mapIndexedNotNull { i, f ->
-            val off = t.offsetsSec[i] * 1000
-            val s = maxOf(clipStart, off)
-            val e = minOf(clipEnd, off + f.durationSec * 1000)
-            if (e - s >= 200) ClipSegment(f, s - off, e - off) else null
-        }
+        return t.segments(clipStart, clipEnd)
     }
 
     fun createClip(quality: ClipQuality) {
@@ -666,10 +663,10 @@ fun PlayerScreen(
     // ---------------------------------------------------------------- diálogos
 
     if (chooseQuality) {
-        var q by remember { mutableStateOf(ClipQuality.P720) }
         val secs = (clipEnd - clipStart) / 1000
         // Opciones según el video: si ya es 1080p o menos, "1080p" sobra.
         val options = ClipQuality.entries.filter { it != ClipQuality.P1080 || player.videoSize.height > 1080 }
+        var q by remember { mutableStateOf(vm.prefs.clipQuality.value.takeIf { it in options } ?: ClipQuality.P720) }
         AlertDialog(
             onDismissRequest = { chooseQuality = false },
             title = { Text("Calidad del clip (${fmtClock(secs * 1000)})") },

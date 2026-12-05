@@ -31,6 +31,28 @@ object Downloads {
     /** Nombres de archivo ya descargados por completo al teléfono. */
     val downloaded: StateFlow<Set<String>> = _downloaded.asStateFlow()
 
+    private val _wish = MutableStateFlow<Set<String>>(emptySet())
+    /** fpath marcados SIN conexión para descargarse solos al reconectar. */
+    val wish: StateFlow<Set<String>> = _wish.asStateFlow()
+
+    fun addWish(context: Context, fpaths: Collection<String>) {
+        _wish.update { it + fpaths }
+        prefs(context).edit().putStringSet("wish", _wish.value).apply()
+    }
+
+    fun removeWish(context: Context, fpath: String) {
+        _wish.update { it - fpath }
+        prefs(context).edit().putStringSet("wish", _wish.value).apply()
+    }
+
+    /** Devuelve los marcados y los quita de la lista. */
+    fun takeWish(context: Context): Set<String> {
+        val w = _wish.value
+        _wish.value = emptySet()
+        prefs(context).edit().remove("wish").apply()
+        return w
+    }
+
     private val queue = ArrayDeque<VideoFile>()
     private var initialized = false
 
@@ -38,6 +60,7 @@ object Downloads {
         if (initialized) return
         initialized = true
         _downloaded.value = prefs(context).getStringSet(KEY_DONE, emptySet()).orEmpty().toSet()
+        _wish.value = prefs(context).getStringSet("wish", emptySet()).orEmpty().toSet()
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

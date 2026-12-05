@@ -14,7 +14,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
-import com.r1proviewer.app.net.VideoFile
+import com.r1proviewer.app.net.ClipSegment
 import java.io.File
 
 enum class ClipQuality(val label: String, val help: String) {
@@ -23,8 +23,6 @@ enum class ClipQuality(val label: String, val help: String) {
     P720("Liviano (720p)", "Ideal para WhatsApp: pesa mucho menos."),
 }
 
-/** Tramo de un trozo: [startMs, endMs) dentro de [file]. Un clip puede tener varios (cruza trozos). */
-data class ClipSegment(val file: VideoFile, val startMs: Long, val endMs: Long)
 
 /**
  * Recorta tramos directamente desde el intercomunicador (solo baja lo necesario, gracias a Range)

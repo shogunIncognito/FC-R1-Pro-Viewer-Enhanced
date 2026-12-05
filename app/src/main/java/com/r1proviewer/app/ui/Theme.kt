@@ -66,9 +66,14 @@ private val AppShapes = Shapes(
 )
 
 @Composable
-fun R1Theme(content: @Composable () -> Unit) {
+fun R1Theme(mode: com.r1proviewer.app.ThemeMode = com.r1proviewer.app.ThemeMode.SYSTEM, content: @Composable () -> Unit) {
+    val dark = when (mode) {
+        com.r1proviewer.app.ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        com.r1proviewer.app.ThemeMode.DARK -> true
+        com.r1proviewer.app.ThemeMode.LIGHT -> false
+    }
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) Dark else Light,
+        colorScheme = if (dark) Dark else Light,
         shapes = AppShapes,
         content = content,
     )

@@ -18,6 +18,7 @@ import com.r1proviewer.app.net.NovatekApi
 import com.r1proviewer.app.net.VideoFile
 import com.r1proviewer.app.net.friendlyError
 import com.r1proviewer.app.ui.formatSize
+import com.r1proviewer.app.net.ClipSegment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +44,8 @@ data class ListUi(
     val busy: String? = null,
     /** Espacio libre en la memoria del intercomunicador (cmd 3017). */
     val freeBytes: Long? = null,
+    /** No null = se está mostrando la lista GUARDADA (sin conexión); hora en que se guardó. */
+    val offlineSince: Long? = null,
 )
 
 data class SettingsUi(
@@ -70,7 +73,8 @@ sealed interface ClipState {
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val conn = DeviceConnection(app, viewModelScope)
     val api = NovatekApi(conn)
-    val thumbs = Thumbnails(api, app.cacheDir)
+    val thumbs = Thumbnails(api, app.cacheDir) { conn.state.value is ConnState.Ready }
+    private val catalogFile = File(app.filesDir, "catalogo.tsv")
 
     private val _list = MutableStateFlow(ListUi())
     val list: StateFlow<ListUi> = _list.asStateFlow()
@@ -108,7 +112,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_update.value is UpdateState.Downloading) return
         _update.value = UpdateState.Downloading(info, 0f)
         // Se guardan las notas para mostrarlas como "Novedades" al abrir la versión nueva.
-        prefs.edit()
+        updPrefs.edit()
             .putInt("whatsnew_code", info.versionCode)
             .putString("whatsnew_name", info.name)
             .putString("whatsnew_notes", info.notes)
@@ -126,13 +130,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun installUpdate(apk: java.io.File) = updater.install(apk)
 
-    private val prefs = app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE)
+    private val updPrefs = app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE)
+
+    /** Preferencias propias de la app (tema, calidad de clip, guía). */
+    val prefs = AppPrefs(app)
 
     /** Novedades de la versión instalada (las notas del release de GitHub), si existen. */
     fun currentReleaseNotes(): Pair<String, String>? {
-        if (prefs.getInt("whatsnew_code", -1) != BuildConfig.VERSION_CODE) return null
-        val notes = prefs.getString("whatsnew_notes", null)?.takeIf { it.isNotBlank() } ?: return null
-        return (prefs.getString("whatsnew_name", null) ?: BuildConfig.VERSION_NAME) to notes
+        if (updPrefs.getInt("whatsnew_code", -1) != BuildConfig.VERSION_CODE) return null
+        val notes = updPrefs.getString("whatsnew_notes", null)?.takeIf { it.isNotBlank() } ?: return null
+        return (updPrefs.getString("whatsnew_name", null) ?: BuildConfig.VERSION_NAME) to notes
     }
 
     private val _whatsNew = MutableStateFlow<Pair<String, String>?>(null)
@@ -141,20 +148,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissWhatsNew() {
         _whatsNew.value = null
-        prefs.edit().putBoolean("whatsnew_shown", true).apply()
+        updPrefs.edit().putBoolean("whatsnew_shown", true).apply()
     }
 
     init {
         AppLog.init(app)
         AppLog.info("App abierta · versión ${BuildConfig.VERSION_NAME}")
-        if (!prefs.getBoolean("whatsnew_shown", true)) _whatsNew.value = currentReleaseNotes()
+        if (!updPrefs.getBoolean("whatsnew_shown", true)) _whatsNew.value = currentReleaseNotes()
         Downloads.init(app)
+        loadSavedCatalog()
         checkForUpdate(silent = true)
         conn.start()
-        // Cada vez que la conexión pasa a "lista", se (re)carga la lista de videos.
+        // Conectado → se (re)carga la lista. Desconectado → se sigue mostrando la última, marcada "sin conexión".
         viewModelScope.launch {
             conn.state.map { it is ConnState.Ready }.distinctUntilChanged().collect { ready ->
                 if (ready) refresh()
+                else _list.update { if (it.files != null && it.offlineSince == null) it.copy(offlineSince = System.currentTimeMillis()) else it }
             }
         }
     }
@@ -170,9 +179,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val files = api.listFiles()
-                _list.update { it.copy(files = files, loading = false, error = null) }
+                _list.update { it.copy(files = files, loading = false, error = null, offlineSince = null) }
                 _selected.update { sel -> sel.intersect(files.map { it.fpath }.toSet()) }
                 refreshFreeSpace()
+                saveCatalog()
+                startWishedDownloads(files)
             } catch (e: Exception) {
                 _list.update { it.copy(loading = false, error = friendlyError(e)) }
             }
@@ -190,6 +201,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _list.update { it.copy(freeBytes = free) }
     }
 
+    // ------------------------------------------------------------------ Catálogo sin conexión
+
+    private fun loadSavedCatalog() {
+        val saved = runCatching { com.r1proviewer.app.net.decodeCatalog(catalogFile.readText()) }.getOrNull() ?: return
+        _list.value = ListUi(files = saved.files, freeBytes = saved.freeBytes, offlineSince = saved.savedAtMillis)
+    }
+
+    private suspend fun saveCatalog() {
+        val ui = _list.value
+        val files = ui.files ?: return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                catalogFile.writeText(
+                    com.r1proviewer.app.net.encodeCatalog(
+                        com.r1proviewer.app.net.SavedCatalog(files, System.currentTimeMillis(), ui.freeBytes),
+                    ),
+                )
+            }
+        }
+    }
+
+    val isOffline: Boolean get() = _list.value.offlineSince != null || conn.state.value !is ConnState.Ready
+
+    /** Sin conexión: marca videos para descargarlos solos la próxima vez que haya conexión. */
+    fun markForDownload(files: List<VideoFile>) {
+        Downloads.addWish(getApplication(), files.map { it.fpath })
+        toast(if (files.size == 1) "Se descargará al conectarte al intercomunicador" else "${files.size} videos se descargarán al conectarte")
+    }
+
+    fun unmarkForDownload(f: VideoFile) = Downloads.removeWish(getApplication(), f.fpath)
+
+    private fun startWishedDownloads(files: List<VideoFile>) {
+        val wished = Downloads.takeWish(getApplication())
+        if (wished.isEmpty()) return
+        val toGet = files.filter { it.fpath in wished && it.name !in Downloads.downloaded.value }
+        if (toGet.isNotEmpty()) download(toGet)
+    }
+
+    // ------------------------------------------------------------------ Almacenamiento
+
+    /** (miniaturas guardadas, clips/fotos temporales) en bytes. */
+    suspend fun cacheSizes(): Pair<Long, Long> = withContext(Dispatchers.IO) {
+        fun size(d: File): Long = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        size(File(getApplication<Application>().cacheDir, "thumbs")) to size(shareDir)
+    }
+
+    suspend fun clearThumbCache() = withContext(Dispatchers.IO) { thumbs.clearAll() }
+
+    suspend fun clearShareCache() = withContext(Dispatchers.IO) { shareDir.listFiles()?.forEach { it.delete() } }
+
     // ------------------------------------------------------------------ Filtro por día
 
     private val _dayFilter = MutableStateFlow<LocalDate?>(null)
@@ -201,16 +262,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Duración real de los trozos deducida de los videos: diferencia entre inicios de archivos
      * consecutivos que forman una grabación continua. Devuelve minutos (el valor más frecuente).
      */
-    fun inferredChunkMinutes(): Int? {
-        val files = _list.value.files?.filter { it.start != null }?.sortedBy { it.start } ?: return null
-        val gaps = files.zipWithNext().mapNotNull { (a, b) ->
-            val gap = java.time.Duration.between(a.start, b.start).seconds
-            // Continuo: el siguiente empieza justo cuando termina el anterior (± 5 s).
-            if (!a.durationIsEstimate && kotlin.math.abs(gap - a.durationSec) <= 5 && gap in 50..3700)
-                ((gap + 30) / 60).toInt() else null
-        }
-        return gaps.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-    }
+    fun inferredChunkMinutes(): Int? = _list.value.files?.let { com.r1proviewer.app.net.inferChunkMinutes(it) }
 
     // ------------------------------------------------------------------ Selección y borrado
 
@@ -230,6 +282,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * de verdad. [onFinished] recibe los fpath borrados.
      */
     fun deleteFiles(targets: List<VideoFile>, onFinished: (Set<String>) -> Unit = {}) {
+        if (isOffline) {
+            toast("Conéctate al intercomunicador para borrar")
+            return onFinished(emptySet())
+        }
         if (targets.isEmpty() || _list.value.busy != null) return onFinished(emptySet())
         viewModelScope.launch {
             val log = mutableListOf<String>()

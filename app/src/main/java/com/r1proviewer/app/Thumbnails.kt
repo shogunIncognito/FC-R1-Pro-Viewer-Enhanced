@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Miniaturas con caché en memoria + disco. Se piden de una en una (ver NovatekApi.gate).
  * 1º intenta cmd=4001 (miniatura del firmware); si no funciona, saca un fotograma del video.
  */
-class Thumbnails(private val api: NovatekApi, cacheDir: File) {
+class Thumbnails(private val api: NovatekApi, cacheDir: File, private val online: () -> Boolean) {
     private val mem = LruCache<String, ImageBitmap>(150)
     private val failed: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val disk = File(cacheDir, "thumbs").apply { mkdirs() }
@@ -38,6 +38,8 @@ class Thumbnails(private val api: NovatekApi, cacheDir: File) {
         if (f.name in failed) return null
         val file = File(disk, f.name + ".jpg")
         var bytes = withContext(Dispatchers.IO) { if (file.exists()) file.readBytes() else null }
+        // Sin conexión solo sirven las guardadas en disco (sin marcarla como fallida: se reintenta al conectar).
+        if (bytes == null && !online()) return null
         if (bytes == null) {
             bytes = fetch(f)
             if (bytes != null) withContext(Dispatchers.IO) { runCatching { file.writeBytes(bytes) } }
@@ -94,6 +96,14 @@ class Thumbnails(private val api: NovatekApi, cacheDir: File) {
         val bmp = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
         if (bmp != null) frames.put(key, bmp)
         return bmp
+    }
+
+    /** Borra todas las miniaturas guardadas (memoria y disco). */
+    fun clearAll() {
+        mem.evictAll()
+        frames.evictAll()
+        failed.clear()
+        disk.listFiles()?.forEach { it.delete() }
     }
 
     /** Al refrescar la lista se reintentan las que fallaron. */
