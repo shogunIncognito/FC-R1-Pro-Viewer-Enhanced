@@ -384,14 +384,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _clip = MutableStateFlow<ClipState>(ClipState.Idle)
     val clip: StateFlow<ClipState> = _clip.asStateFlow()
 
-    fun exportClip(f: VideoFile, startMs: Long, endMs: Long, name: String) {
-        if (_clip.value is ClipState.Exporting) return
+    fun exportClip(segments: List<ClipSegment>, quality: ClipQuality, name: String) {
+        if (_clip.value is ClipState.Exporting || segments.isEmpty()) return
         _clip.value = ClipState.Exporting(0)
         val out = File(shareDir, name)
+        AppLog.info("Clip $name · ${quality.name} · " + segments.joinToString { "${it.file.name}[${it.startMs}-${it.endMs}]" })
         val t = clipExporter.start(
-            f, startMs, endMs, out,
+            segments, quality, out,
             onDone = { _clip.value = ClipState.Done(it) },
-            onError = { _clip.value = ClipState.Failed(it); AppLog.error("Clip ${f.name}: $it") },
+            onError = { _clip.value = ClipState.Failed(it); AppLog.error("Clip $name: $it") },
         )
         viewModelScope.launch {
             val holder = ProgressHolder()

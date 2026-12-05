@@ -145,8 +145,8 @@ class NovatekApi(private val conn: DeviceConnection) {
     }
 
     /** Miniatura alternativa: un fotograma sacado del propio video (requiere Range). */
-    suspend fun extractFrame(f: VideoFile): ByteArray? = gate.withLock {
-        withContext(Dispatchers.IO) { extractFrameJpeg(conn.client, f) }
+    suspend fun extractFrame(f: VideoFile, timeUs: Long = 2_000_000, maxWidth: Int = 320): ByteArray? = gate.withLock {
+        withContext(Dispatchers.IO) { extractFrameJpeg(conn.client, f, timeUs, maxWidth) }
     }
 
     /** Petición "en crudo" para el diagnóstico: lee como máximo [maxBytes]. */

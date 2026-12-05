@@ -29,6 +29,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.runtime.mutableStateMapOf
+import com.r1proviewer.app.net.Trip
+import com.r1proviewer.app.net.groupTrips
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AssistChip
@@ -209,6 +214,7 @@ fun ListScreen(
                     onDayClick = { items ->
                         if (selecting) vm.setSelected(items, !items.all { it.fpath in selected })
                     },
+                    onTripToggle = { items -> vm.setSelected(items, !items.all { it.fpath in selected }) },
                 )
             }
         }
@@ -319,18 +325,97 @@ private fun FileList(
     onClick: (VideoFile) -> Unit,
     onLongClick: (VideoFile) -> Unit,
     onDayClick: (List<VideoFile>) -> Unit,
+    onTripToggle: (List<VideoFile>) -> Unit,
 ) {
-    val groups = remember(files) { files.groupBy { it.day } }
+    // Día → viajes (más reciente primero); dentro de cada viaje, trozos en orden cronológico.
+    val groups = remember(files) {
+        files.groupBy { it.day }.mapValues { (_, items) -> groupTrips(items).reversed() }
+    }
     val selecting = selected.isNotEmpty()
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
     LazyColumn(Modifier.fillMaxSize()) {
-        groups.forEach { (day, items) ->
+        groups.forEach { (day, trips) ->
+            val dayFiles = trips.flatMap { it.files }
             stickyHeader(key = "h-$day") {
-                DayHeader(day, items, selecting, allSelected = items.all { it.fpath in selected }) { onDayClick(items) }
+                DayHeader(day, dayFiles, selecting, allSelected = dayFiles.all { it.fpath in selected }) { onDayClick(dayFiles) }
             }
-            items(items, key = { it.fpath }) { f ->
-                FileRow(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick)
-                HorizontalDivider()
+            trips.forEach { trip ->
+                if (trip.files.size == 1) {
+                    val f = trip.first
+                    item(key = f.fpath) {
+                        FileRow(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick)
+                        HorizontalDivider()
+                    }
+                } else {
+                    val open = expanded[trip.id] == true
+                    item(key = "t-${trip.id}") {
+                        TripRow(
+                            trip, thumbs, selecting,
+                            allSelected = trip.files.all { it.fpath in selected },
+                            expanded = open,
+                            onClick = { if (selecting) onTripToggle(trip.files) else onClick(trip.first) },
+                            onLongClick = { onTripToggle(trip.files) },
+                            onToggleExpand = { expanded[trip.id] = !open },
+                        )
+                        HorizontalDivider()
+                    }
+                    if (open) {
+                        items(trip.files, key = { it.fpath }) { f ->
+                            Box(Modifier.padding(start = 20.dp)) {
+                                FileRow(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick)
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+/** Fila de un viaje (varios trozos seguidos). Tocar = reproducir desde el inicio del viaje. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TripRow(
+    trip: Trip,
+    thumbs: Thumbnails,
+    selecting: Boolean,
+    allSelected: Boolean,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleExpand: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (allSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selecting) Checkbox(checked = allSelected, onCheckedChange = { onClick() })
+        Box {
+            Thumb(trip.first, thumbs, Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(6.dp)))
+            Surface(
+                color = Color.Black.copy(alpha = 0.6f), shape = RoundedCornerShape(4.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+            ) {
+                Text("${trip.files.size} trozos", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 4.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "🏍 ${trip.start?.format(HOUR_FMT) ?: "--:--"} – ${trip.end?.format(HOUR_FMT) ?: "--:--"}",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text("Viaje · ${formatDuration(trip.durationSec)} · ${formatSize(trip.size)}", style = MaterialTheme.typography.bodyMedium)
+        }
+        IconButton(onClick = onToggleExpand) {
+            Icon(
+                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                if (expanded) "Ocultar trozos" else "Ver trozos",
+            )
         }
     }
 }

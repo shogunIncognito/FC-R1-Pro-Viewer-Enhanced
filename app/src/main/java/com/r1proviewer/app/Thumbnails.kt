@@ -74,6 +74,28 @@ class Thumbnails(private val api: NovatekApi, cacheDir: File) {
         }
     }
 
+    // ---------------------------------------------------------- fotogramas en cualquier minuto
+
+    private val frames = LruCache<String, ImageBitmap>(240)
+
+    fun cachedFrame(f: VideoFile, ms: Long): ImageBitmap? = frames.get("${f.name}@${ms / 1000}")
+
+    /** Fotograma pequeño del segundo [ms] del video (para la tira del viaje y el editor de clips). */
+    suspend fun frameAt(f: VideoFile, ms: Long): ImageBitmap? {
+        val key = "${f.name}@${ms / 1000}"
+        frames.get(key)?.let { return it }
+        val bytes = try {
+            api.extractFrame(f, ms * 1000, maxWidth = 200)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        val bmp = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+        if (bmp != null) frames.put(key, bmp)
+        return bmp
+    }
+
     /** Al refrescar la lista se reintentan las que fallaron. */
     fun reset() {
         failed.clear()
