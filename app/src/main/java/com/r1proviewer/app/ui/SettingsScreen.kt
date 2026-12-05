@@ -41,6 +41,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.r1proviewer.app.AppViewModel
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.r1proviewer.app.net.DeviceWifi
+import kotlinx.coroutines.launch
 import com.r1proviewer.app.net.KNOWN_SETTINGS
 import com.r1proviewer.app.net.MenuOption
 import com.r1proviewer.app.net.isEditableCmd
@@ -99,6 +106,8 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             if (ui.loading || ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             ui.busy?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
             ui.error?.let { MessageCard(it, isError = true) { Button(onClick = vm::loadSettings) { Text("Reintentar") } } }
+
+            ConnectionSection(vm)
 
             Section("Equipo")
             Info("Firmware", ui.firmware ?: "—")
@@ -221,6 +230,83 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 ) { Text("Sí, $label") }
             },
             dismissButton = { TextButton(onClick = { dangerStep2 = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+/** Conexión de la app al Wi-Fi del intercomunicador (manual o automática). */
+@Composable
+private fun ConnectionSection(vm: AppViewModel) {
+    val cfg by vm.wifi.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf(false) }
+
+    Section("Conexión de la app")
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Conectarse sola al intercomunicador", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (cfg.usable) "Red: ${cfg.ssid}. Al abrir la app, Android pide confirmar la primera vez; " +
+                        "el resto del teléfono sigue usando su internet normal."
+                    else "Apagado: debes conectar el teléfono a la red FreedConn desde Ajustes de Wi-Fi.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(
+                checked = cfg.usable,
+                onCheckedChange = { on ->
+                    when {
+                        !on -> vm.saveWifi(cfg.copy(auto = false))
+                        cfg.ssid.isNotBlank() && cfg.pass.length >= 8 -> vm.saveWifi(cfg.copy(auto = true))
+                        else -> scope.launch {
+                            reading = true
+                            if (!vm.readWifiFromDevice()) editing = true
+                            reading = false
+                        }
+                    }
+                },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+            OutlinedButton(enabled = !reading, onClick = {
+                scope.launch {
+                    reading = true
+                    if (!vm.readWifiFromDevice()) editing = true
+                    reading = false
+                }
+            }) { Text(if (reading) "Leyendo…" else "Leer del intercomunicador") }
+            TextButton(onClick = { editing = true }) { Text("Escribir a mano") }
+        }
+    }
+
+    if (editing) {
+        var ssid by remember { mutableStateOf(cfg.ssid) }
+        var pass by remember { mutableStateOf(cfg.pass) }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Red del intercomunicador") },
+            text = {
+                Column {
+                    Text(
+                        "Escribe el nombre exacto de la red (como aparece en Ajustes de Wi-Fi) y su clave.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(ssid, { ssid = it }, label = { Text("Nombre de la red (SSID)") }, singleLine = true)
+                    OutlinedTextField(
+                        pass, { pass = it }, label = { Text("Clave (mín. 8 caracteres)") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(enabled = ssid.isNotBlank() && pass.length >= 8, onClick = {
+                    editing = false
+                    vm.saveWifi(DeviceWifi.Config(auto = true, ssid = ssid.trim(), pass = pass))
+                }) { Text("Guardar y activar") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancelar") } },
         )
     }
 }

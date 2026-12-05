@@ -119,10 +119,7 @@ class DownloadService : Service() {
 
     private fun requestWifi() {
         if (netCallback != null) return
-        val req = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
+        val req = com.r1proviewer.app.net.DeviceWifi.request(this)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) { network = n }
             override fun onLost(n: Network) { if (n == network) network = null }

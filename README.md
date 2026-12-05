@@ -39,16 +39,20 @@ pero la licencia es "todos los derechos reservados" y la llave de firma sigue si
 3. Si te lo pide, permite **Instalar apps desconocidas**.
 4. Si MIUI/HyperOS muestra un aviso de seguridad, elige **Instalar de todas formas**.
 
-## Estado por etapas
+## Funciones
 
-| Etapa | Estado |
+| Función | Estado |
 |---|---|
-| a. Conexión forzada al Wi-Fi sin internet + lista agrupada por día | ✅ |
-| b. Miniaturas (cmd 4001; si falla, un fotograma del video) | ✅ (falta confirmar) |
-| c. Reproducción en streaming, pantalla completa, ⏮/⏭ entre trozos (continúa sola) | ✅ |
-| Doble toque a izquierda/derecha para ±10 s | ✅ |
-| Foto del fotograma y clip con editor de línea de tiempo tipo CapCut (máx. 3 min, 1080p) | ✅ (falta probar) |
-| Diagnóstico automático | ✅ |
-| d. Descargas en segundo plano (servicio + notificación, reanuda con Range, a Movies/R1ProViewer) | ✅ (falta probar) |
-| e. Borrar (uno o varios; cmd 4003 con respaldo `?del=1`, confirmado volviendo a pedir la lista) | ✅ (falta probar) |
-| f. Ajustes (3014 + menú 3031, sincronizar hora, formatear/reset con doble confirmación) | ✅ (falta confirmar las opciones) |
+| Conexión al Wi-Fi sin internet (manual o automática con la clave leída del equipo, cmd 3029) | ✅ |
+| Lista por día y por viaje (trozos seguidos agrupados), calendario con los días grabados | ✅ |
+| Miniaturas (fotograma del video vía Range; el firmware no soporta 4001) | ✅ |
+| Reproductor: streaming, pantalla completa, ⏮/⏭, doble toque ±10 s, zoom, cuadro a cuadro, velocidad | ✅ |
+| Tira de miniaturas del viaje (una por minuto) para encontrar momentos | ✅ |
+| Foto del fotograma (respeta el zoom) y clips tipo CapCut (pueden cruzar trozos; Original/1080p/720p) | ✅ |
+| Descargas en segundo plano con reanudación (Range ✅) a Movies/R1ProViewer | ✅ |
+| Pestaña "En el teléfono": ver y compartir lo descargado sin el intercomunicador | ✅ |
+| Borrar (cmd 4003 / `?del=1`) | ✅ |
+| Ajustes (3014 + resoluciones 3030), sincronizar hora, formatear/reset con doble confirmación | ✅ |
+| Vista en vivo RTSP (solo al tocar el botón) | ✅ pendiente de confirmar la URL |
+| Registro de errores, novedades, pruebas automáticas en cada push | ✅ |
+| Proteger/desproteger videos | ❌ falta descubrir el comando |

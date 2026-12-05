@@ -37,6 +37,7 @@ sealed interface ConnState {
  * mientras la app esté abierta.
  */
 class DeviceConnection(context: Context, private val scope: CoroutineScope) {
+    private val appContext = context.applicationContext
     private val cm = context.getSystemService(ConnectivityManager::class.java)
 
     private val _state = MutableStateFlow<ConnState>(ConnState.Searching)
@@ -55,10 +56,7 @@ class DeviceConnection(context: Context, private val scope: CoroutineScope) {
     fun start() {
         if (callback != null) return
         _state.value = ConnState.Searching
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
+        val request = DeviceWifi.request(appContext)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) = attach(n)
             override fun onLost(n: Network) {

@@ -34,6 +34,17 @@ import com.r1proviewer.app.ui.DiagnosticsScreen
 import com.r1proviewer.app.ui.ListScreen
 import com.r1proviewer.app.ui.PlayerScreen
 import com.r1proviewer.app.ui.SettingsScreen
+import com.r1proviewer.app.ui.LiveScreen
+import com.r1proviewer.app.ui.LocalMedia
+import com.r1proviewer.app.ui.LocalPlayerScreen
+import com.r1proviewer.app.ui.PhoneScreen
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.runtime.Composable
 
 private sealed interface Screen {
     data object Videos : Screen
@@ -42,6 +53,9 @@ private sealed interface Screen {
     data object Diag : Screen
     data object About : Screen
     data object Settings : Screen
+    data object Phone : Screen
+    data class LocalPlay(val media: LocalMedia) : Screen
+    data object Live : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -85,7 +99,28 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                // Barra inferior: lo que está en el intercomunicador | lo que ya está en el teléfono.
+                val bottomBar: @Composable () -> Unit = {
+                    NavigationBar {
+                        NavigationBarItem(
+                            selected = screen == Screen.Videos,
+                            onClick = { screen = Screen.Videos },
+                            icon = { Icon(Icons.Default.Home, null) },
+                            label = { Text("Intercomunicador") },
+                        )
+                        NavigationBarItem(
+                            selected = screen == Screen.Phone,
+                            onClick = { screen = Screen.Phone },
+                            icon = { Icon(Icons.Default.Phone, null) },
+                            label = { Text("En el teléfono") },
+                        )
+                    }
+                }
+
                 when (val s = screen) {
+                    Screen.Phone -> PhoneScreen(onPlay = { screen = Screen.LocalPlay(it) }, bottomBar = bottomBar)
+                    is Screen.LocalPlay -> LocalPlayerScreen(s.media) { screen = Screen.Phone }
+                    Screen.Live -> LiveScreen(vm) { screen = Screen.Videos }
                     Screen.Videos -> ListScreen(
                         vm,
                         onOpen = { f ->
@@ -95,7 +130,9 @@ class MainActivity : ComponentActivity() {
                         onDiagnostics = { screen = Screen.Diag },
                         onAbout = { screen = Screen.About },
                         onSettings = { screen = Screen.Settings },
+                        onLive = { screen = Screen.Live },
                         startDownload = startDownload,
+                        bottomBar = bottomBar,
                     )
                     is Screen.Play -> PlayerScreen(s.files, s.start, vm, startDownload) { screen = Screen.Videos }
                     Screen.Diag -> DiagnosticsScreen(vm) { screen = Screen.Videos }

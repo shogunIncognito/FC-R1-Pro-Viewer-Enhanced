@@ -14,6 +14,7 @@ import com.r1proviewer.app.download.Downloads
 import com.r1proviewer.app.net.ConnState
 import com.r1proviewer.app.net.MenuItem
 import com.r1proviewer.app.net.DeviceConnection
+import com.r1proviewer.app.net.DeviceWifi
 import com.r1proviewer.app.net.NovatekApi
 import com.r1proviewer.app.net.VideoFile
 import com.r1proviewer.app.net.friendlyError
@@ -359,6 +360,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             loadSettings()
             refresh()
         }
+    }
+
+    /** Manda un comando sin esperar respuesta (p. ej. apagar la vista en vivo al salir). */
+    fun sendInBackground(cmd: Int, par: Int? = null) {
+        viewModelScope.launch { quiet { api.cmd(cmd, par = par) } }
+    }
+
+    // ------------------------------------------------------------------ Conexión automática
+
+    private val _wifi = MutableStateFlow(DeviceWifi.load(app))
+    val wifi: StateFlow<DeviceWifi.Config> = _wifi.asStateFlow()
+
+    fun saveWifi(cfg: DeviceWifi.Config) {
+        DeviceWifi.save(getApplication(), cfg)
+        _wifi.value = cfg
+        AppLog.info("Conexión ${if (cfg.usable) "automática a '${cfg.ssid}'" else "manual"}")
+        // Se vuelve a pedir la red con el nuevo modo.
+        conn.stop()
+        conn.start()
+    }
+
+    /**
+     * Lee nombre y clave del Wi-Fi del propio intercomunicador (cmd 3029, solo lectura) y activa
+     * la conexión automática. Devuelve false si no se pudieron reconocer (se pide a mano).
+     */
+    suspend fun readWifiFromDevice(): Boolean {
+        val raw = quiet { api.cmd(3029).raw } ?: return false.also { toast("No se pudo leer: ¿estás conectado al intercomunicador?") }
+        val (ssid, pass) = DeviceWifi.parseCredentials(raw)
+        // No se registra la clave en el log: solo qué etiquetas trajo la respuesta.
+        AppLog.info("3029 etiquetas: " + com.r1proviewer.app.net.xmlLeaves(raw).joinToString { it.first })
+        if (ssid.isNullOrBlank() || pass.isNullOrBlank()) {
+            _wifi.value = _wifi.value.copy(ssid = ssid ?: _wifi.value.ssid)
+            return false
+        }
+        saveWifi(DeviceWifi.Config(auto = true, ssid = ssid, pass = pass))
+        toast("✔ Conexión automática activada para \"$ssid\"")
+        return true
     }
 
     // ------------------------------------------------------------------ Descargas

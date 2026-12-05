@@ -113,7 +113,9 @@ fun ListScreen(
     onDiagnostics: () -> Unit,
     onAbout: () -> Unit,
     onSettings: () -> Unit,
+    onLive: () -> Unit,
     startDownload: (List<VideoFile>) -> Unit,
+    bottomBar: @Composable () -> Unit = {},
 ) {
     val conn by vm.conn.state.collectAsStateWithLifecycle()
     val ui by vm.list.collectAsStateWithLifecycle()
@@ -166,6 +168,11 @@ fun ListScreen(
                             IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Más opciones") }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(
+                                    text = { Text("Vista en vivo") },
+                                    leadingIcon = { Icon(Icons.Default.PlayArrow, null) },
+                                    onClick = { menuOpen = false; onLive() },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Diagnóstico") },
                                     leadingIcon = { Icon(Icons.Default.Build, null) },
                                     onClick = { menuOpen = false; onDiagnostics() },
@@ -181,6 +188,7 @@ fun ListScreen(
                 )
             }
         },
+        bottomBar = bottomBar,
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             UpdatePanel(vm, showUpToDate = false)
