@@ -22,8 +22,12 @@ class Thumbnails(private val api: NovatekApi, cacheDir: File) {
     private val failed: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val disk = File(cacheDir, "thumbs").apply { mkdirs() }
 
-    /** null = sin probar; false = el firmware no da miniaturas con 4001 → no insistir. */
-    @Volatile private var cmd4001Works: Boolean? = null
+    /**
+     * null = sin probar; false = el firmware no da miniaturas con 4001 → no insistir.
+     * Confirmado en el R1 Pro (firmware R1_ProV1.1_20231011): 4001 responde Status -3,
+     * así que se va directo al fotograma del video.
+     */
+    @Volatile private var cmd4001Works: Boolean? = false
     @Volatile var lastError: String? = null
         private set
 
@@ -73,6 +77,5 @@ class Thumbnails(private val api: NovatekApi, cacheDir: File) {
     /** Al refrescar la lista se reintentan las que fallaron. */
     fun reset() {
         failed.clear()
-        cmd4001Works = null
     }
 }

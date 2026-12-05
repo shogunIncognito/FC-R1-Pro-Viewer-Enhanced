@@ -107,6 +107,9 @@ class NovatekApi(private val conn: DeviceConnection) {
     /** Valores actuales de todos los ajustes (cmd 3014). */
     suspend fun currentValues(): Map<Int, Int> = parseCurrentValues(getText("/?custom=1&cmd=3014"))
 
+    /** Resoluciones que soporta el equipo (cmd 3030 ✅ confirmado). */
+    suspend fun movieSizes(): List<MenuOption> = parseMovieSizes(getText("/?custom=1&cmd=3030"))
+
     /** Menú del firmware con las opciones de cada ajuste (cmd 3031). Vacío si no lo soporta. */
     suspend fun menu(): Pair<List<MenuItem>, String> {
         val raw = getText("/?custom=1&cmd=3031")

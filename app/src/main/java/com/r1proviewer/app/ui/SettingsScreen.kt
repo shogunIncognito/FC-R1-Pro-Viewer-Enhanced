@@ -65,12 +65,17 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     LaunchedEffect(Unit) { vm.loadSettings() }
 
-    val rows = remember(ui.menu, ui.values) {
+    val chunkMin = remember(ui.values) { vm.inferredChunkMinutes() }
+    val rows = remember(ui.menu, ui.values, ui.resolutions, chunkMin) {
         val byCmd = ui.menu.associateBy { it.cmd }
         val known = KNOWN_SETTINGS.filter { it.cmd in ui.values || it.cmd in byCmd }.map { d ->
             val m = byCmd[d.cmd]
             val fw = m?.options?.takeIf { it.isNotEmpty() }
-            SettingRow(d.cmd, d.title, d.help, fw ?: d.fallback, fw != null)
+                ?: ui.resolutions.takeIf { d.cmd == 2002 && it.isNotEmpty() }
+            var help = d.help
+            if (fw == null && d.guess) help += " (Nombres deducidos, no confirmados por el equipo.)"
+            if (d.cmd == 2003 && chunkMin != null) help += "\nSegún tus videos, hoy graba trozos de $chunkMin min."
+            SettingRow(d.cmd, d.title, help, fw ?: d.fallback, fw != null)
         }
         // Otros ajustes que el firmware describe y que no conocemos (solo si son seguros).
         val extra = ui.menu.filter { m ->

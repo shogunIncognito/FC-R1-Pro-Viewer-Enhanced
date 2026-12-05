@@ -11,6 +11,8 @@ data class SettingDef(
     val title: String,
     val help: String,
     val fallback: List<MenuOption>?,
+    /** true = los nombres de [fallback] son una deducción, no confirmada por el equipo. */
+    val guess: Boolean = false,
 )
 
 private fun opts(vararg labels: String) = labels.mapIndexed { i, s -> MenuOption(i, s) }
@@ -22,7 +24,12 @@ private val OFF_ON = opts("Apagado", "Encendido")
  * el menú real, se usa ese.
  */
 val KNOWN_SETTINGS = listOf(
-    SettingDef(2003, "Duración de los trozos", "Grabación cíclica: cada cuánto se corta el video en archivos.", null),
+    // Valor actual 4 y los archivos muestran trozos de 10 min → mapeo Novatek típico OFF/1/3/5/10.
+    SettingDef(
+        2003, "Duración de los trozos", "Grabación cíclica: cada cuánto se corta el video en archivos.",
+        opts("Apagado", "1 min", "3 min", "5 min", "10 min"), guess = true,
+    ),
+    // Las opciones reales vienen de cmd 3030 (lista de resoluciones del equipo).
     SettingDef(2002, "Resolución de video", "Calidad de grabación. Más resolución = archivos más pesados.", null),
     SettingDef(2007, "Grabar audio", "Incluir sonido del micrófono en los videos.", OFF_ON),
     SettingDef(2008, "Sello de fecha", "Fecha y hora impresas en el video.", OFF_ON),
@@ -68,6 +75,14 @@ fun parseMenu(xml: String): List<MenuItem> = ITEM.findAll(xml).mapNotNull { m ->
         MenuOption(idx, f["Id"] ?: f["Name"] ?: "Opción $idx")
     }.toList()
     MenuItem(cmd, head["Name"] ?: "Ajuste $cmd", options)
+}.toList()
+
+/** cmd 3030: <Item><Name>FHD P30</Name><Index>11</Index><Size>1920*1080</Size>… → opciones de resolución. */
+fun parseMovieSizes(xml: String): List<MenuOption> = ITEM.findAll(xml).mapNotNull { m ->
+    val f = xmlLeaves(m.groupValues[1]).toMap()
+    val idx = f["Index"]?.toIntOrNull() ?: return@mapNotNull null
+    val h = f["Size"]?.substringAfter('*')?.let { " (${it}p)" } ?: ""
+    MenuOption(idx, (f["Name"] ?: "Opción $idx") + h)
 }.toList()
 
 /** cmd 3014 devuelve pares <Cmd>X</Cmd><Status>valor</Status>. */

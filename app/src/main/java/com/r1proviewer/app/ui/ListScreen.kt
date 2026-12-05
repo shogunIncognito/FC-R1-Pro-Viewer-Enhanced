@@ -29,6 +29,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Settings
 import com.r1proviewer.app.download.DlStatus
 import com.r1proviewer.app.download.Downloads
@@ -105,8 +110,14 @@ fun ListScreen(
     val dlStatus by Downloads.status.collectAsStateWithLifecycle()
     val downloaded by Downloads.downloaded.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
+    val dayFilter by vm.dayFilter.collectAsStateWithLifecycle()
+    var showCalendar by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    // Lista visible (con filtro de día aplicado).
+    val visible = remember(ui.files, dayFilter) { ui.files?.let { fs -> dayFilter?.let { d -> fs.filter { it.day == d } } ?: fs } }
 
     BackHandler(enabled = selecting) { vm.clearSelection() }
+    BackHandler(enabled = !selecting && dayFilter != null) { vm.setDayFilter(null) }
 
     Scaffold(
         topBar = {
@@ -123,7 +134,7 @@ fun ListScreen(
                         }
                     },
                     actions = {
-                        TextButton(onClick = { vm.setSelected(ui.files.orEmpty(), true) }) { Text("Todos") }
+                        TextButton(onClick = { vm.setSelected(visible.orEmpty(), true) }) { Text("Todos") }
                         TextButton(onClick = { startDownload(selFiles); vm.clearSelection() }) { Text("⬇ Bajar") }
                         IconButton(onClick = { confirmDelete = true }, enabled = ui.busy == null) {
                             Icon(Icons.Default.Delete, "Borrar seleccionados")
@@ -134,10 +145,26 @@ fun ListScreen(
                 TopAppBar(
                     title = { Text("R1 Pro Viewer") },
                     actions = {
+                        IconButton(onClick = { showCalendar = true }, enabled = !ui.files.isNullOrEmpty()) {
+                            Icon(Icons.Default.DateRange, "Filtrar por fecha")
+                        }
                         IconButton(onClick = vm::refresh) { Icon(Icons.Default.Refresh, "Refrescar lista") }
                         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Ajustes del intercomunicador") }
-                        IconButton(onClick = onDiagnostics) { Icon(Icons.Default.Build, "Diagnóstico") }
-                        IconButton(onClick = onAbout) { Icon(Icons.Default.Info, "Acerca de") }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Más opciones") }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Diagnóstico") },
+                                    leadingIcon = { Icon(Icons.Default.Build, null) },
+                                    onClick = { menuOpen = false; onDiagnostics() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Acerca de") },
+                                    leadingIcon = { Icon(Icons.Default.Info, null) },
+                                    onClick = { menuOpen = false; onAbout() },
+                                )
+                            }
+                        }
                     },
                 )
             }
@@ -154,10 +181,20 @@ fun ListScreen(
                     Button(onClick = vm::refresh) { Text("Reintentar") }
                 }
             }
-            val files = ui.files
+            dayFilter?.let { d ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AssistChip(
+                        onClick = { showCalendar = true },
+                        label = { Text("📅 " + d.format(DAY_FMT).replaceFirstChar { it.titlecase(ES) }) },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { vm.setDayFilter(null) }) { Text("✕ Ver todos") }
+                }
+            }
+            val files = visible
             when {
                 files == null -> CenterText(if (ui.loading) "Cargando lista de videos…" else "Esperando conexión con el intercomunicador…")
-                files.isEmpty() -> CenterText("No hay videos en la memoria del intercomunicador.")
+                files.isEmpty() -> CenterText(if (dayFilter != null) "No hay videos ese día." else "No hay videos en la memoria del intercomunicador.")
                 else -> FileList(
                     files, vm.thumbs, selected, dlStatus, downloaded,
                     onClick = { f -> if (selecting) vm.toggleSelected(f) else onOpen(f) },
@@ -168,6 +205,16 @@ fun ListScreen(
                 )
             }
         }
+    }
+
+    if (showCalendar) {
+        RecordingsCalendarDialog(
+            files = ui.files.orEmpty(),
+            selected = dayFilter,
+            onPick = { vm.setDayFilter(it); showCalendar = false },
+            onClear = { vm.setDayFilter(null); showCalendar = false },
+            onDismiss = { showCalendar = false },
+        )
     }
 
     if (confirmDelete) {

@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 data class ListUi(
@@ -50,6 +51,7 @@ data class SettingsUi(
     val busy: String? = null,
     val values: Map<Int, Int> = emptyMap(),
     val menu: List<MenuItem> = emptyList(),
+    val resolutions: List<com.r1proviewer.app.net.MenuOption> = emptyList(),
     val rawMenu: String = "",
     val firmware: String? = null,
     val freeBytes: Long? = null,
@@ -160,6 +162,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _list.update { it.copy(freeBytes = free) }
     }
 
+    // ------------------------------------------------------------------ Filtro por día
+
+    private val _dayFilter = MutableStateFlow<LocalDate?>(null)
+    /** Día elegido en el calendario (null = todos). */
+    val dayFilter: StateFlow<LocalDate?> = _dayFilter.asStateFlow()
+    fun setDayFilter(day: LocalDate?) { _dayFilter.value = day }
+
+    /**
+     * Duración real de los trozos deducida de los videos: diferencia entre inicios de archivos
+     * consecutivos que forman una grabación continua. Devuelve minutos (el valor más frecuente).
+     */
+    fun inferredChunkMinutes(): Int? {
+        val files = _list.value.files?.filter { it.start != null }?.sortedBy { it.start } ?: return null
+        val gaps = files.zipWithNext().mapNotNull { (a, b) ->
+            val gap = java.time.Duration.between(a.start, b.start).seconds
+            // Continuo: el siguiente empieza justo cuando termina el anterior (± 5 s).
+            if (!a.durationIsEstimate && kotlin.math.abs(gap - a.durationSec) <= 5 && gap in 50..3700)
+                ((gap + 30) / 60).toInt() else null
+        }
+        return gaps.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    }
+
     // ------------------------------------------------------------------ Selección y borrado
 
     private val _selected = MutableStateFlow<Set<String>>(emptySet())
@@ -236,6 +260,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _settings.update {
                     it.copy(
                         loading = false, values = values, menu = menu, rawMenu = raw,
+                        resolutions = quiet { api.movieSizes() }.orEmpty(),
                         firmware = quiet { api.cmd(3012).string },
                         freeBytes = quiet { api.cmd(3017).value?.toLongOrNull() },
                         battery = quiet { api.cmd(3019).value },
