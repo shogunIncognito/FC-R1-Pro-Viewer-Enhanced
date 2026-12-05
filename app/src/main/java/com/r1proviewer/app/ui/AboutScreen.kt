@@ -22,14 +22,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.r1proviewer.app.AppViewModel
 import com.r1proviewer.app.BuildConfig
 import com.r1proviewer.app.UpdateState
 
-const val COPYRIGHT = "© 2026 Samuel. Todos los derechos reservados."
+const val COPYRIGHT = "© 2026 Samuel Aya. Todos los derechos reservados."
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +61,18 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Text(COPYRIGHT, style = MaterialTheme.typography.bodySmall)
+            // Enlace al perfil de GitHub del autor (el dueño del repo configurado en r1.updateRepo).
+            val owner = vm.updater.repo.substringBefore('/', "")
+            if (owner.isNotBlank()) {
+                val uriHandler = LocalUriHandler.current
+                Text(
+                    "github.com/$owner",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = TextDecoration.Underline,
+                    modifier = Modifier.clickable { uriHandler.openUri("https://github.com/$owner") },
+                )
+            }
             Text(
                 "No afiliada a FreedConn ni a los autores de RoadCam.",
                 style = MaterialTheme.typography.bodySmall,

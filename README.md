@@ -3,7 +3,7 @@
 Una app Android para ver los videos del intercomunicador FreedConn R1 Pro (firmware Novatek) en lugar de RoadCam.
 Solo se comunica con `192.168.1.254`. La única excepción es la búsqueda de actualizaciones en GitHub Releases.
 
-© 2026 Samuel. Todos los derechos reservados. Consulta [LICENSE](LICENSE).
+© 2026 Samuel Aya. Todos los derechos reservados. Consulta [LICENSE](LICENSE).
 
 ## Compilar en el PC
 
