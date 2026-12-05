@@ -1,0 +1,121 @@
+package com.r1proviewer.app.net
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.Headers
+import okhttp3.Request
+import okhttp3.Response
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.URLEncoder
+
+data class CmdResult(val cmd: Int, val status: Int?, val value: String?, val string: String?, val raw: String) {
+    val ok: Boolean get() = status == 0
+}
+
+class ProbeResult(val code: Int, val headers: Headers, val body: ByteArray) {
+    fun header(name: String): String? = headers[name]
+    fun text(): String = String(body, Charsets.UTF_8)
+}
+
+private val LEAF = Regex("<([A-Za-z0-9_]+)>([^<]*)</\\1>")
+private val FILE_BLOCK = Regex("<File>(.*?)</File>", RegexOption.DOT_MATCHES_ALL)
+
+/** Novatek responde XML muy simple (y a veces no del todo válido): basta con regex. */
+fun xmlLeaves(xml: String): List<Pair<String, String>> =
+    LEAF.findAll(xml).map { it.groupValues[1] to it.groupValues[2].trim() }.toList()
+
+fun parseFileList(xml: String): List<VideoFile> = FILE_BLOCK.findAll(xml).mapNotNull { m ->
+    val f = xmlLeaves(m.groupValues[1]).toMap()
+    val name = f["NAME"] ?: return@mapNotNull null
+    VideoFile(
+        name = name,
+        fpath = f["FPATH"] ?: "A:\\Novatek\\Movie\\$name",
+        size = f["SIZE"]?.toLongOrNull() ?: 0L,
+        timeText = f["TIME"],
+        attr = f["ATTR"]?.toIntOrNull() ?: 0,
+    )
+}.toList()
+
+fun readUpTo(input: InputStream, max: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    var total = 0
+    while (total < max) {
+        val n = input.read(buf, 0, minOf(buf.size, max - total))
+        if (n < 0) break
+        out.write(buf, 0, n)
+        total += n
+    }
+    return out.toByteArray()
+}
+
+/**
+ * Acceso HTTP al intercomunicador. Todas las peticiones (comandos, lista, miniaturas)
+ * van DE UNA EN UNA por [gate]. El streaming de video va aparte (Media3).
+ */
+class NovatekApi(private val conn: DeviceConnection) {
+    private val gate = Mutex()
+
+    private suspend fun <T> request(
+        pathQuery: String,
+        headers: Map<String, String> = emptyMap(),
+        block: (Response) -> T,
+    ): T = gate.withLock {
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(BASE_URL + pathQuery)
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .build()
+            conn.client.newCall(req).execute().use(block)
+        }
+    }
+
+    suspend fun getText(pathQuery: String): String = request(pathQuery) { r ->
+        if (!r.isSuccessful) throw HttpStatusException(r.code)
+        r.body?.string().orEmpty()
+    }
+
+    suspend fun cmd(cmd: Int, par: Int? = null, str: String? = null): CmdResult {
+        val q = buildString {
+            append("/?custom=1&cmd=").append(cmd)
+            if (par != null) append("&par=").append(par)
+            if (str != null) append("&str=").append(URLEncoder.encode(str, "UTF-8"))
+        }
+        val raw = getText(q)
+        val leaves = xmlLeaves(raw).toMap()
+        return CmdResult(cmd, leaves["Status"]?.toIntOrNull(), leaves["Value"], leaves["String"], raw)
+    }
+
+    /** cmd=3015 ✅ confirmado. Ordenado del más reciente al más antiguo. */
+    suspend fun listFiles(): List<VideoFile> =
+        parseFileList(getText("/?custom=1&cmd=3015")).sortedByDescending { it.sortTime }
+
+    /**
+     * Miniatura (cmd=4001, sin confirmar). Si el servidor ignorara el comando y devolviera
+     * el video entero, solo leemos 1 MB y lo descartamos.
+     */
+    suspend fun thumbnail(f: VideoFile): ByteArray? = request(f.urlPath + "?custom=1&cmd=4001") { r ->
+        if (!r.isSuccessful) return@request null
+        val stream = r.body?.byteStream() ?: return@request null
+        val bytes = readUpTo(stream, 1_000_000)
+        val isJpeg = bytes.size > 4 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+        if (isJpeg && bytes.size < 1_000_000) bytes else null
+    }
+
+    /** Miniatura alternativa: un fotograma sacado del propio video (requiere Range). */
+    suspend fun extractFrame(f: VideoFile): ByteArray? = gate.withLock {
+        withContext(Dispatchers.IO) { extractFrameJpeg(conn.client, f) }
+    }
+
+    /** Petición "en crudo" para el diagnóstico: lee como máximo [maxBytes]. */
+    suspend fun probe(
+        pathQuery: String,
+        headers: Map<String, String> = emptyMap(),
+        maxBytes: Int = 64_000,
+    ): ProbeResult = request(pathQuery, headers) { r ->
+        val body = r.body?.byteStream()?.let { readUpTo(it, maxBytes) } ?: ByteArray(0)
+        ProbeResult(r.code, r.headers, body)
+    }
+}

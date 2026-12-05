@@ -1,0 +1,296 @@
+package com.r1proviewer.app
+
+import android.app.Application
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.r1proviewer.app.net.ConnState
+import com.r1proviewer.app.net.DeviceConnection
+import com.r1proviewer.app.net.NovatekApi
+import com.r1proviewer.app.net.VideoFile
+import com.r1proviewer.app.net.friendlyError
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.time.LocalDateTime
+
+data class ListUi(
+    val files: List<VideoFile>? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    val conn = DeviceConnection(app, viewModelScope)
+    val api = NovatekApi(conn)
+    val thumbs = Thumbnails(api, app.cacheDir)
+
+    private val _list = MutableStateFlow(ListUi())
+    val list: StateFlow<ListUi> = _list.asStateFlow()
+
+    private val _diag = MutableStateFlow("")
+    val diag: StateFlow<String> = _diag.asStateFlow()
+    private val _diagRunning = MutableStateFlow(false)
+    val diagRunning: StateFlow<Boolean> = _diagRunning.asStateFlow()
+
+    /** Heartbeat experimental (cmd 3016 cada 5 s), apagado por defecto. */
+    private val _heartbeat = MutableStateFlow(false)
+    val heartbeat: StateFlow<Boolean> = _heartbeat.asStateFlow()
+    private var foreground = false
+    private var hbJob: Job? = null
+
+    // ------------------------------------------------------------------ Actualizaciones
+    val updater = Updater(app)
+    private val _update = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val update: StateFlow<UpdateState> = _update.asStateFlow()
+
+    /** [silent] = búsqueda automática al abrir: si falla (sin internet), no molesta. */
+    fun checkForUpdate(silent: Boolean = false) {
+        if (!updater.enabled || _update.value is UpdateState.Checking || _update.value is UpdateState.Downloading) return
+        _update.value = UpdateState.Checking
+        viewModelScope.launch {
+            _update.value = try {
+                updater.check()?.let { UpdateState.Available(it) } ?: UpdateState.UpToDate
+            } catch (e: Exception) {
+                if (silent) UpdateState.Idle else UpdateState.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun downloadUpdate(info: UpdateInfo) {
+        if (_update.value is UpdateState.Downloading) return
+        _update.value = UpdateState.Downloading(info, 0f)
+        viewModelScope.launch {
+            _update.value = try {
+                val apk = updater.download(info) { p -> _update.value = UpdateState.Downloading(info, p) }
+                UpdateState.Ready(info, apk).also { updater.install(apk) }
+            } catch (e: Exception) {
+                UpdateState.Failed("No se pudo descargar: ${e.message}")
+            }
+        }
+    }
+
+    fun installUpdate(apk: java.io.File) = updater.install(apk)
+
+    init {
+        checkForUpdate(silent = true)
+        conn.start()
+        // Cada vez que la conexión pasa a "lista", se (re)carga la lista de videos.
+        viewModelScope.launch {
+            conn.state.map { it is ConnState.Ready }.distinctUntilChanged().collect { ready ->
+                if (ready) refresh()
+            }
+        }
+    }
+
+    fun reconnect() = conn.reconnect()
+
+    fun refresh() {
+        if (_list.value.loading) return
+        _list.update { it.copy(loading = true, error = null) }
+        thumbs.reset()
+        viewModelScope.launch {
+            try {
+                val files = api.listFiles()
+                _list.value = ListUi(files = files)
+            } catch (e: Exception) {
+                _list.update { it.copy(loading = false, error = friendlyError(e)) }
+            }
+        }
+    }
+
+    fun setForeground(fg: Boolean) {
+        foreground = fg
+        updateHeartbeat()
+    }
+
+    fun setHeartbeat(on: Boolean) {
+        _heartbeat.value = on
+        updateHeartbeat()
+    }
+
+    private fun updateHeartbeat() {
+        val shouldRun = foreground && _heartbeat.value
+        if (shouldRun && hbJob?.isActive != true) {
+            hbJob = viewModelScope.launch {
+                while (isActive) {
+                    if (conn.state.value is ConnState.Ready) runCatching { api.cmd(3016) }
+                    delay(5_000)
+                }
+            }
+        } else if (!shouldRun) {
+            hbJob?.cancel()
+            hbJob = null
+        }
+    }
+
+    // ------------------------------------------------------------------ Diagnóstico
+
+    fun runDiagnostics() {
+        if (_diagRunning.value) return
+        _diagRunning.value = true
+        viewModelScope.launch {
+            val sb = StringBuilder()
+            fun out(s: String) {
+                sb.appendLine(s); _diag.value = sb.toString()
+            }
+            try {
+                diagnostics(::out)
+            } catch (e: Exception) {
+                out("\n!! Diagnóstico interrumpido: ${friendlyError(e)}")
+            } finally {
+                out("\n--- fin ---")
+                _diagRunning.value = false
+            }
+        }
+    }
+
+    private suspend fun diagnostics(out: (String) -> Unit) {
+        out("R1 Pro Viewer ${BuildConfig.VERSION_NAME} · diagnóstico ${LocalDateTime.now().withNano(0)}")
+        out("Teléfono: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+        out("Red: ${conn.describe()}")
+        out("Estado: ${conn.state.value}")
+
+        // 1) Comandos de solo lectura
+        val cmds = listOf(
+            3016 to "heartbeat",
+            3012 to "versión firmware",
+            3002 to "lista de comandos soportados",
+            3014 to "ajustes actuales",
+            3017 to "espacio libre",
+            3019 to "batería",
+            3024 to "estado tarjeta",
+        )
+        for ((c, label) in cmds) {
+            out("\n== cmd $c ($label) ==")
+            try {
+                val r = api.probe("/?custom=1&cmd=$c", maxBytes = 64_000)
+                out("HTTP ${r.code}")
+                out(r.text().take(15_000))
+            } catch (e: Exception) {
+                out("ERROR: ${friendlyError(e)}")
+            }
+        }
+
+        // 2) Carpetas
+        for (dir in listOf("/Novatek/", "/Novatek/Movie/")) {
+            out("\n== Carpeta $dir ==")
+            try {
+                val r = api.probe(dir, maxBytes = 200_000)
+                val links = Regex("href=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                    .findAll(r.text()).map { it.groupValues[1] }.distinct().toList()
+                out("HTTP ${r.code}, ${links.size} enlaces")
+                links.take(40).forEach { out("  $it") }
+                if (links.size > 40) out("  … (${links.size - 40} más)")
+            } catch (e: Exception) {
+                out("ERROR: ${friendlyError(e)}")
+            }
+        }
+
+        // 3) Lista de archivos
+        out("\n== Lista de archivos (cmd 3015) ==")
+        val files = try {
+            api.listFiles()
+        } catch (e: Exception) {
+            out("ERROR: ${friendlyError(e)}"); return
+        }
+        out("${files.size} archivos, ${files.sumOf { it.size } / 1_000_000} MB en total")
+        out("Carpetas: ${files.groupingBy { it.folder }.eachCount()}")
+        out("Valores ATTR: ${files.groupingBy { it.attr }.eachCount()}")
+        val f = files.firstOrNull { it.size > 8_000_000 } ?: files.firstOrNull() ?: run {
+            out("No hay archivos para probar descarga/miniatura."); return
+        }
+        out("Archivo de prueba: ${f.name} (${f.size} bytes) → ${f.urlPath}")
+
+        // 4) ¿Soporta Range? (imprescindible para adelantar el video y reanudar descargas)
+        out("\n== Prueba Range (bytes=0-1023) ==")
+        try {
+            val r = api.probe(f.urlPath, mapOf("Range" to "bytes=0-1023"), maxBytes = 1024)
+            out("HTTP ${r.code}  ${if (r.code == 206) "→ ✔ SOPORTA Range" else "→ ✘ no devolvió 206"}")
+            out(r.headers.toString().trimEnd())
+            out("Átomos MP4 al inicio: ${describeAtoms(r.body)}")
+        } catch (e: Exception) {
+            out("ERROR: ${friendlyError(e)}")
+        }
+        val mid = f.size / 2
+        out("\n== Prueba Range a mitad del archivo (bytes=$mid-${mid + 1023}) ==")
+        try {
+            val r = api.probe(f.urlPath, mapOf("Range" to "bytes=$mid-${mid + 1023}"), maxBytes = 1024)
+            out("HTTP ${r.code}, Content-Range=${r.header("Content-Range")}, leídos ${r.body.size} bytes")
+        } catch (e: Exception) {
+            out("ERROR: ${friendlyError(e)}")
+        }
+
+        // 5) Velocidad aproximada (4 MB)
+        out("\n== Velocidad (primeros 4 MB) ==")
+        try {
+            val t0 = System.nanoTime()
+            val r = api.probe(f.urlPath, mapOf("Range" to "bytes=0-4194303"), maxBytes = 4 * 1024 * 1024)
+            val secs = (System.nanoTime() - t0) / 1e9
+            val mbps = r.body.size / 1e6 / secs
+            out("HTTP ${r.code}: ${r.body.size} bytes en ${"%.1f".format(secs)} s → ${"%.2f".format(mbps)} MB/s")
+            if (mbps > 0) out("Un trozo de 760 MB tardaría ≈ ${(760 / mbps / 60).toInt()} min en descargarse")
+        } catch (e: Exception) {
+            out("ERROR: ${friendlyError(e)}")
+        }
+
+        // 6) Miniaturas
+        for (c in listOf(4001, 4002)) {
+            out("\n== Miniatura cmd $c ==")
+            try {
+                val r = api.probe(f.urlPath + "?custom=1&cmd=$c", maxBytes = 600_000)
+                val jpeg = r.body.size > 2 && r.body[0] == 0xFF.toByte() && r.body[1] == 0xD8.toByte()
+                out("HTTP ${r.code}, Content-Type=${r.header("Content-Type")}, Content-Length=${r.header("Content-Length")}, " +
+                    "leídos ${r.body.size} bytes, ${if (jpeg) "✔ es JPEG" else "✘ NO es JPEG"}")
+                if (!jpeg) out(r.text().take(500))
+            } catch (e: Exception) {
+                out("ERROR: ${friendlyError(e)}")
+            }
+        }
+
+        // 7) Miniatura alternativa: fotograma sacado del video
+        out("\n== Miniatura por fotograma del video ==")
+        try {
+            val t0 = System.nanoTime()
+            val jpg = api.extractFrame(f)
+            val secs = (System.nanoTime() - t0) / 1e9
+            out(if (jpg != null) "✔ ${jpg.size} bytes en ${"%.1f".format(secs)} s" else "✘ no se obtuvo fotograma (${"%.1f".format(secs)} s)")
+        } catch (e: Exception) {
+            out("ERROR: ${e.javaClass.simpleName}: ${e.message}")
+        }
+        out("Último error de miniaturas en la lista: ${thumbs.lastError ?: "ninguno"}")
+    }
+
+    override fun onCleared() {
+        conn.stop()
+    }
+}
+
+/** Describe los primeros "átomos" del MP4 para saber si el índice (moov) está al inicio o al final. */
+fun describeAtoms(b: ByteArray): String {
+    fun u32(o: Int): Long = ((b[o].toLong() and 0xFF) shl 24) or ((b[o + 1].toLong() and 0xFF) shl 16) or
+        ((b[o + 2].toLong() and 0xFF) shl 8) or (b[o + 3].toLong() and 0xFF)
+    val parts = mutableListOf<String>()
+    var off = 0L
+    while (off + 8 <= b.size && parts.size < 5) {
+        val o = off.toInt()
+        val size = u32(o)
+        val type = String(b, o + 4, 4, Charsets.ISO_8859_1)
+        parts += "$type($size)"
+        if (size < 8) break
+        off += size
+    }
+    val verdict = when {
+        parts.any { it.startsWith("moov") } -> "moov al inicio ✔ (ideal para streaming)"
+        parts.any { it.startsWith("mdat") } -> "mdat primero → el índice (moov) está al FINAL: para reproducir hace falta Range"
+        else -> "no concluyente"
+    }
+    return parts.joinToString(" ") + " → " + verdict
+}

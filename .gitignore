@@ -1,0 +1,13 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+*.apk
+
+# Llave de firma: NUNCA subir a git (va en los "Secrets" de GitHub)
+*.jks
+keystore.properties
+keystore.base64.txt

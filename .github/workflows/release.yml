@@ -1,0 +1,51 @@
+# Cada push a "main" compila el APK firmado y lo publica como Release en GitHub.
+# La app instalada lo detecta y ofrece actualizarse.
+name: Compilar y publicar APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # necesario: la versión = número de commits
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Restaurar llave de firma
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Compilar APK
+        env:
+          R1_KEYSTORE: ${{ runner.temp }}/release.jks
+          R1_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          R1_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          R1_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash ./gradlew assembleRelease --no-daemon
+
+      - name: Versión
+        id: v
+        run: |
+          CODE=$(git rev-list --count HEAD)
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          cp app/build/outputs/apk/release/app-release.apk "R1ProViewer-1.0.$CODE.apk"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: b${{ steps.v.outputs.code }}
+          name: R1 Pro Viewer 1.0.${{ steps.v.outputs.code }}
+          body: ${{ github.event.head_commit.message }}
+          files: R1ProViewer-1.0.${{ steps.v.outputs.code }}.apk
