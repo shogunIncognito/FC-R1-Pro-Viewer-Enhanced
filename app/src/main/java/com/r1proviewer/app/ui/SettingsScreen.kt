@@ -313,13 +313,22 @@ private fun ConnectionSection(vm: AppViewModel) {
 
 @Composable
 private fun Section(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
-    )
+    val danger = title == "Zona peligrosa"
+    val icon = when (title) {
+        "Conexión de la app" -> com.r1proviewer.app.R.drawable.ic_wifi
+        "Equipo" -> com.r1proviewer.app.R.drawable.ic_sd_storage
+        "Grabación" -> com.r1proviewer.app.R.drawable.ic_videocam
+        "Fecha y hora" -> com.r1proviewer.app.R.drawable.ic_calendar_month
+        else -> com.r1proviewer.app.R.drawable.ic_error_outline
+    }
+    val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppIcon(icon, null, Modifier.padding(end = 10.dp), tint = color)
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = color)
+    }
 }
 
 @Composable

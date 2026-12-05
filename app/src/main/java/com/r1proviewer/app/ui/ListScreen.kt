@@ -3,6 +3,7 @@ package com.r1proviewer.app.ui
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -11,46 +12,29 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.runtime.mutableStateMapOf
-import com.r1proviewer.app.net.Trip
-import com.r1proviewer.app.net.groupTrips
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material.icons.filled.Settings
-import com.r1proviewer.app.download.DlStatus
-import com.r1proviewer.app.download.Downloads
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -59,9 +43,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,15 +61,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.r1proviewer.app.AppViewModel
+import com.r1proviewer.app.ListUi
+import com.r1proviewer.app.R
 import com.r1proviewer.app.Thumbnails
+import com.r1proviewer.app.download.DlStatus
+import com.r1proviewer.app.download.Downloads
 import com.r1proviewer.app.net.ConnState
+import com.r1proviewer.app.net.Trip
 import com.r1proviewer.app.net.VideoFile
+import com.r1proviewer.app.net.groupTrips
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val ES = Locale.forLanguageTag("es")
-private val DAY_FMT = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM 'de' yyyy", ES)
 private val HOUR_FMT = DateTimeFormatter.ofPattern("HH:mm")
 
 fun formatSize(bytes: Long): String = when {
@@ -104,6 +95,10 @@ fun formatDuration(sec: Long): String = when {
     sec < 3600 -> if (sec % 60 == 0L) "${sec / 60} min" else "${sec / 60} min ${sec % 60} s"
     else -> "${sec / 3600} h ${(sec % 3600) / 60} min"
 }
+
+/** Duración corta para las etiquetas sobre miniaturas: "9:59", "1:02:10". */
+private fun shortDuration(sec: Long): String =
+    if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, (sec % 3600) / 60, sec % 60) else "%d:%02d".format(sec / 60, sec % 60)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -138,48 +133,60 @@ fun ListScreen(
             if (selecting) {
                 val selFiles = ui.files.orEmpty().filter { it.fpath in selected }
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     navigationIcon = {
-                        IconButton(onClick = vm::clearSelection) { Icon(Icons.Default.Close, "Cancelar selección") }
+                        IconButton(onClick = vm::clearSelection) { AppIcon(R.drawable.ic_close, "Cancelar selección") }
                     },
                     title = {
                         Column {
-                            Text("${selected.size} seleccionado(s)")
+                            Text("${selected.size} seleccionado(s)", style = MaterialTheme.typography.titleMedium)
                             Text(formatSize(selFiles.sumOf { it.size }), style = MaterialTheme.typography.bodySmall)
                         }
                     },
                     actions = {
                         TextButton(onClick = { vm.setSelected(visible.orEmpty(), true) }) { Text("Todos") }
-                        TextButton(onClick = { startDownload(selFiles); vm.clearSelection() }) { Text("⬇ Bajar") }
+                        IconButton(onClick = { startDownload(selFiles); vm.clearSelection() }) {
+                            AppIcon(R.drawable.ic_download, "Descargar seleccionados")
+                        }
                         IconButton(onClick = { confirmDelete = true }, enabled = ui.busy == null) {
-                            Icon(Icons.Default.Delete, "Borrar seleccionados")
+                            AppIcon(R.drawable.ic_delete, "Borrar seleccionados")
                         }
                     },
                 )
             } else {
                 TopAppBar(
-                    title = { Text("R1 Pro Viewer") },
+                    title = {
+                        Column {
+                            Text("R1 Pro Viewer", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            ConnectionPill(conn, ui)
+                        }
+                    },
                     actions = {
                         IconButton(onClick = { showCalendar = true }, enabled = !ui.files.isNullOrEmpty()) {
-                            Icon(Icons.Default.DateRange, "Filtrar por fecha")
+                            AppIcon(R.drawable.ic_calendar_month, "Filtrar por fecha")
                         }
-                        IconButton(onClick = vm::refresh) { Icon(Icons.Default.Refresh, "Refrescar lista") }
-                        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Ajustes del intercomunicador") }
+                        IconButton(onClick = onSettings) { AppIcon(R.drawable.ic_settings, "Ajustes del intercomunicador") }
                         Box {
-                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Más opciones") }
+                            IconButton(onClick = { menuOpen = true }) { AppIcon(R.drawable.ic_more_vert, "Más opciones") }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(
+                                    text = { Text("Refrescar lista") },
+                                    leadingIcon = { AppIcon(R.drawable.ic_refresh, null) },
+                                    onClick = { menuOpen = false; vm.refresh() },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Vista en vivo") },
-                                    leadingIcon = { Icon(Icons.Default.PlayArrow, null) },
+                                    leadingIcon = { AppIcon(R.drawable.ic_videocam, null) },
                                     onClick = { menuOpen = false; onLive() },
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Diagnóstico") },
-                                    leadingIcon = { Icon(Icons.Default.Build, null) },
+                                    leadingIcon = { AppIcon(R.drawable.ic_build, null) },
                                     onClick = { menuOpen = false; onDiagnostics() },
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Acerca de") },
-                                    leadingIcon = { Icon(Icons.Default.Info, null) },
+                                    leadingIcon = { AppIcon(R.drawable.ic_info, null) },
                                     onClick = { menuOpen = false; onAbout() },
                                 )
                             }
@@ -191,30 +198,40 @@ fun ListScreen(
         bottomBar = bottomBar,
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            UpdatePanel(vm, showUpToDate = false)
-            ConnectionBanner(conn, ui, onReconnect = vm::reconnect)
-            DownloadsBanner(dlStatus, ui.files.orEmpty())
             if (ui.loading || ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            ui.busy?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+            UpdatePanel(vm, showUpToDate = false)
+            ConnectionNotice(conn, onReconnect = vm::reconnect)
+            DownloadsBanner(dlStatus, ui.files.orEmpty())
+            ui.busy?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall) }
             ui.error?.let { msg ->
-                MessageCard(msg, isError = true) {
+                NoticeCard(R.drawable.ic_error_outline, "No se pudo cargar la lista", msg, isError = true) {
                     Button(onClick = vm::refresh) { Text("Reintentar") }
                 }
             }
             dayFilter?.let { d ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AssistChip(
-                        onClick = { showCalendar = true },
-                        label = { Text("📅 " + d.format(DAY_FMT).replaceFirstChar { it.titlecase(ES) }) },
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = { vm.setDayFilter(null) }) { Text("✕ Ver todos") }
-                }
+                InputChip(
+                    selected = true,
+                    onClick = { showCalendar = true },
+                    label = { Text(dayLabel(d)) },
+                    leadingIcon = { AppIcon(R.drawable.ic_calendar_month, null, Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        AppIcon(R.drawable.ic_close, "Quitar filtro", Modifier.size(18.dp).clickable { vm.setDayFilter(null) })
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
             }
             val files = visible
             when {
-                files == null -> CenterText(if (ui.loading) "Cargando lista de videos…" else "Esperando conexión con el intercomunicador…")
-                files.isEmpty() -> CenterText(if (dayFilter != null) "No hay videos ese día." else "No hay videos en la memoria del intercomunicador.")
+                files == null -> EmptyState(
+                    R.drawable.ic_wifi,
+                    if (ui.loading) "Cargando videos…" else "Esperando al intercomunicador",
+                    if (ui.loading) "Pidiendo la lista al R1 Pro." else "Cuando el teléfono esté conectado a su Wi-Fi, aquí aparecerán tus grabaciones.",
+                )
+                files.isEmpty() -> EmptyState(
+                    R.drawable.ic_video_library,
+                    if (dayFilter != null) "Sin videos ese día" else "Memoria vacía",
+                    if (dayFilter != null) "Elige otro día en el calendario." else "No hay grabaciones en el intercomunicador.",
+                )
                 else -> FileList(
                     files, vm.thumbs, selected, dlStatus, downloaded,
                     onClick = { f -> if (selecting) vm.toggleSelected(f) else onOpen(f) },
@@ -243,6 +260,7 @@ fun ListScreen(
         val protected = targets.count { it.readOnly }
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            icon = { AppIcon(R.drawable.ic_delete, null) },
             title = { Text("¿Borrar ${targets.size} video(s)?") },
             text = {
                 Text(
@@ -259,67 +277,55 @@ fun ListScreen(
     }
 }
 
+/** Estado de conexión compacto bajo el título: "● Conectado · 119 videos · 605 MB (≈ 8 min)". */
 @Composable
-private fun CenterText(text: String) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(text, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-@Composable
-private fun ConnectionBanner(state: ConnState, ui: com.r1proviewer.app.ListUi, onReconnect: () -> Unit) {
-    val context = LocalContext.current
-    val openWifi = { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+private fun ConnectionPill(state: ConnState, ui: ListUi) {
     when (state) {
         ConnState.Ready -> {
-            val info = buildList {
-                add("● Conectado")
+            val parts = buildList {
+                add("Conectado")
                 ui.files?.let { add("${it.size} videos") }
                 ui.freeBytes?.let { free ->
                     // Informativo: minutos de grabación que caben, según el tamaño real de tus videos.
                     val mins = ui.files?.let { recordingBytesPerSecond(it) }?.let { bps -> free / bps / 60 }
-                    add("libre: ${formatSize(free)}" + (mins?.let { " (≈ $it min de grabación)" } ?: ""))
+                    add("libre ${formatSize(free)}" + (mins?.let { " ≈ $it min" } ?: ""))
                 }
-            }.joinToString(" · ")
-            Text(
-                info,
-                color = Color(0xFF2E7D32),
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+            }
+            StatusPill(parts.joinToString(" · "), OkGreen)
         }
-        ConnState.Checking -> MessageCard("Comprobando conexión con 192.168.1.254…", isError = false) {}
-        ConnState.Searching -> MessageCard(
-            "Buscando la red Wi-Fi del intercomunicador.\n\n" +
-                "1. Enciende el Wi-Fi del R1 Pro.\n" +
-                "2. En Ajustes → Wi-Fi del teléfono, conéctate a la red FreedConn.\n" +
-                "3. Si el teléfono avisa que la red no tiene internet, elige mantener la conexión.",
-            isError = false,
-        ) {
-            Button(onClick = openWifi) { Text("Abrir ajustes Wi-Fi") }
-            OutlinedButton(onClick = onReconnect) { Text("Reconectar") }
-        }
-        is ConnState.NotReachable -> MessageCard(state.reason, isError = true) {
-            Button(onClick = onReconnect) { Text("Reconectar") }
-            OutlinedButton(onClick = openWifi) { Text("Ajustes Wi-Fi") }
-        }
+        ConnState.Checking -> StatusPill("Conectando…", Amber)
+        ConnState.Searching -> StatusPill("Sin conexión", MaterialTheme.colorScheme.onSurfaceVariant)
+        is ConnState.NotReachable -> StatusPill("No responde", MaterialTheme.colorScheme.error)
     }
 }
 
+/** Ayuda solo cuando NO hay conexión. */
+@Composable
+private fun ConnectionNotice(state: ConnState, onReconnect: () -> Unit) {
+    val context = LocalContext.current
+    val openWifi = { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+    when (state) {
+        ConnState.Searching -> NoticeCard(
+            R.drawable.ic_wifi_off,
+            "Conecta el teléfono al intercomunicador",
+            "Enciende el Wi-Fi del R1 Pro y conéctate a la red FreedConn. Si el teléfono avisa que no tiene internet, elige mantener la conexión. " +
+                "Tip: en Ajustes puedes activar la conexión automática.",
+        ) {
+            Button(onClick = openWifi) { Text("Abrir Wi-Fi") }
+            OutlinedButton(onClick = onReconnect) { Text("Reconectar") }
+        }
+        is ConnState.NotReachable -> NoticeCard(R.drawable.ic_error_outline, "El intercomunicador no responde", state.reason, isError = true) {
+            Button(onClick = onReconnect) { Text("Reconectar") }
+            OutlinedButton(onClick = openWifi) { Text("Wi-Fi") }
+        }
+        else -> Unit
+    }
+}
+
+/** Compatibilidad con pantallas que aún usan la tarjeta simple. */
 @Composable
 fun MessageCard(text: String, isError: Boolean, buttons: @Composable () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isError) MaterialTheme.colorScheme.errorContainer
-            else MaterialTheme.colorScheme.secondaryContainer,
-        ),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(text)
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
-        }
-    }
+    NoticeCard(if (isError) R.drawable.ic_error_outline else R.drawable.ic_info, text, null, isError) { buttons() }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -341,7 +347,7 @@ private fun FileList(
     }
     val selecting = selected.isNotEmpty()
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
         groups.forEach { (day, trips) ->
             val dayFiles = trips.flatMap { it.files }
             stickyHeader(key = "h-$day") {
@@ -351,28 +357,26 @@ private fun FileList(
                 if (trip.files.size == 1) {
                     val f = trip.first
                     item(key = f.fpath) {
-                        FileRow(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick)
-                        HorizontalDivider()
+                        VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick)
                     }
                 } else {
                     val open = expanded[trip.id] == true
                     item(key = "t-${trip.id}") {
-                        TripRow(
+                        TripCard(
                             trip, thumbs, selecting,
                             allSelected = trip.files.all { it.fpath in selected },
                             expanded = open,
+                            downloadedCount = trip.files.count { it.name in downloaded },
                             onClick = { if (selecting) onTripToggle(trip.files) else onClick(trip.first) },
                             onLongClick = { onTripToggle(trip.files) },
                             onToggleExpand = { expanded[trip.id] = !open },
                         )
-                        HorizontalDivider()
                     }
                     if (open) {
                         items(trip.files, key = { it.fpath }) { f ->
-                            Box(Modifier.padding(start = 20.dp)) {
-                                FileRow(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick)
+                            Box(Modifier.padding(start = 24.dp)) {
+                                VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, compact = true)
                             }
-                            HorizontalDivider()
                         }
                     }
                 }
@@ -381,66 +385,16 @@ private fun FileList(
     }
 }
 
-/** Fila de un viaje (varios trozos seguidos). Tocar = reproducir desde el inicio del viaje. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TripRow(
-    trip: Trip,
-    thumbs: Thumbnails,
-    selecting: Boolean,
-    allSelected: Boolean,
-    expanded: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onToggleExpand: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .background(if (allSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (selecting) Checkbox(checked = allSelected, onCheckedChange = { onClick() })
-        Box {
-            Thumb(trip.first, thumbs, Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(6.dp)))
-            Surface(
-                color = Color.Black.copy(alpha = 0.6f), shape = RoundedCornerShape(4.dp),
-                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-            ) {
-                Text("${trip.files.size} trozos", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 4.dp))
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "🏍 ${trip.start?.format(HOUR_FMT) ?: "--:--"} – ${trip.end?.format(HOUR_FMT) ?: "--:--"}",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text("Viaje · ${formatDuration(trip.durationSec)} · ${formatSize(trip.size)}", style = MaterialTheme.typography.bodyMedium)
-        }
-        IconButton(onClick = onToggleExpand) {
-            Icon(
-                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                if (expanded) "Ocultar trozos" else "Ver trozos",
-            )
-        }
-    }
-}
-
 @Composable
 private fun DayHeader(day: LocalDate?, items: List<VideoFile>, selecting: Boolean, allSelected: Boolean, onClick: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().clickable(enabled = selecting, onClick = onClick)) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth().clickable(enabled = selecting, onClick = onClick)) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    day?.format(DAY_FMT)?.replaceFirstChar { it.titlecase(ES) } ?: "Sin fecha",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                )
+                Text(dayLabel(day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
                     "${items.size} videos · ${formatDuration(items.sumOf { it.durationSec })} · ${formatSize(items.sumOf { it.size })}",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (selecting) Checkbox(checked = allSelected, onCheckedChange = { onClick() })
@@ -448,9 +402,52 @@ private fun DayHeader(day: LocalDate?, items: List<VideoFile>, selecting: Boolea
     }
 }
 
+/** Tarjeta de un viaje (varios trozos seguidos). Tocar = reproducir desde el inicio del viaje. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileRow(
+private fun TripCard(
+    trip: Trip,
+    thumbs: Thumbnails,
+    selecting: Boolean,
+    allSelected: Boolean,
+    expanded: Boolean,
+    downloadedCount: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleExpand: () -> Unit,
+) {
+    ItemCard(selected = allSelected, onClick = onClick, onLongClick = onLongClick) {
+        if (selecting) Checkbox(checked = allSelected, onCheckedChange = { onClick() })
+        Box {
+            Thumb(trip.first, thumbs, Modifier.size(width = 136.dp, height = 76.dp).clip(MaterialTheme.shapes.small))
+            Badge(shortDuration(trip.durationSec), Modifier.align(Alignment.BottomEnd).padding(4.dp))
+            Badge("${trip.files.size}", Modifier.align(Alignment.TopStart).padding(4.dp), icon = R.drawable.ic_video_library)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(R.drawable.ic_two_wheeler, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "${trip.start?.format(HOUR_FMT) ?: "--:--"} – ${trip.end?.format(HOUR_FMT) ?: "--:--"}",
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                "Viaje · ${trip.files.size} trozos · ${formatSize(trip.size)}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (downloadedCount > 0) DownloadedLabel(if (downloadedCount == trip.files.size) "En el teléfono" else "$downloadedCount de ${trip.files.size} en el teléfono")
+        }
+        IconButton(onClick = onToggleExpand) {
+            AppIcon(if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more, if (expanded) "Ocultar trozos" else "Ver trozos")
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VideoCard(
     f: VideoFile,
     thumbs: Thumbnails,
     selecting: Boolean,
@@ -459,45 +456,69 @@ private fun FileRow(
     isDownloaded: Boolean,
     onClick: (VideoFile) -> Unit,
     onLongClick: (VideoFile) -> Unit,
+    compact: Boolean = false,
 ) {
-    Row(
-        Modifier.fillMaxWidth()
-            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .combinedClickable(onClick = { onClick(f) }, onLongClick = { onLongClick(f) })
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    ItemCard(selected = isSelected, onClick = { onClick(f) }, onLongClick = { onLongClick(f) }) {
         if (selecting) Checkbox(checked = isSelected, onCheckedChange = { onClick(f) })
-        Thumb(f, thumbs, Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(6.dp)))
+        val w = if (compact) 112.dp else 136.dp
+        Box {
+            Thumb(f, thumbs, Modifier.size(width = w, height = w * 9 / 16).clip(MaterialTheme.shapes.small))
+            Badge((if (f.durationIsEstimate) "≈" else "") + shortDuration(f.durationSec), Modifier.align(Alignment.BottomEnd).padding(4.dp))
+            if (f.readOnly) Badge("", Modifier.align(Alignment.TopStart).padding(4.dp), icon = R.drawable.ic_lock)
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             val from = f.start?.format(HOUR_FMT) ?: "--:--"
             val to = f.end?.takeIf { !f.durationIsEstimate }?.format(HOUR_FMT)
-            Text(if (to != null) "$from – $to" else from, style = MaterialTheme.typography.titleMedium)
+            Text(if (to != null) "$from – $to" else from, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(
-                "${if (f.durationIsEstimate) "≈ " else ""}${formatDuration(f.durationSec)} · ${formatSize(f.size)}",
-                style = MaterialTheme.typography.bodyMedium,
+                formatSize(f.size) + if (f.readOnly) " · protegido" else "",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (f.readOnly) Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Lock, null, Modifier.size(14.dp))
-                Text(" Protegido (ATTR ${f.attr})", style = MaterialTheme.typography.bodySmall)
-            } else if (f.attr != 32) {
-                Text("ATTR ${f.attr}", style = MaterialTheme.typography.bodySmall)
-            }
             when (dl) {
                 is DlStatus.Running -> {
-                    Text("⬇ ${(dl.progress * 100).toInt()} %", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    LinearProgressIndicator(progress = { dl.progress }, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+                    Text("Descargando ${(dl.progress * 100).toInt()} %", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    LinearProgressIndicator(progress = { dl.progress }, modifier = Modifier.fillMaxWidth().padding(top = 3.dp))
                 }
-                is DlStatus.Retrying -> Text("⬇ reintentando…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                is DlStatus.Failed -> Text("⬇ falló: ${dl.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 2)
-                DlStatus.Queued -> Text("⬇ en cola", style = MaterialTheme.typography.bodySmall)
-                null -> if (isDownloaded) Text("✔ En el teléfono", style = MaterialTheme.typography.bodySmall, color = Color(0xFF2E7D32))
-            }
-            if (!f.folder.equals("Movie", ignoreCase = true)) {
-                Text("Carpeta: ${f.folder}", style = MaterialTheme.typography.bodySmall)
+                is DlStatus.Retrying -> Text("Reintentando descarga…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                is DlStatus.Failed -> Text("Descarga falló: ${dl.message}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 2)
+                DlStatus.Queued -> Text("En cola de descarga", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                null -> if (isDownloaded) DownloadedLabel("En el teléfono")
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadedLabel(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+        AppIcon(R.drawable.ic_download_done, null, Modifier.size(14.dp), tint = OkGreen)
+        Spacer(Modifier.width(4.dp))
+        Text(text, style = MaterialTheme.typography.labelSmall, color = OkGreen)
+    }
+}
+
+/** Contenedor común de las tarjetas de la lista. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ItemCard(
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
     }
 }
 
@@ -506,12 +527,12 @@ private fun Thumb(f: VideoFile, thumbs: Thumbnails, modifier: Modifier) {
     var bmp by remember(f.name) { mutableStateOf(thumbs.cached(f)) }
     // Solo se pide cuando la fila es visible; si se sale de pantalla, se cancela.
     LaunchedEffect(f.name) { if (bmp == null) bmp = thumbs.load(f) }
-    Box(modifier.background(Color(0xFF263238)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) {
             Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
-            Icon(Icons.Default.PlayArrow, null, tint = Color(0xFFB0BEC5))
+            AppIcon(R.drawable.ic_videocam, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
         }
     }
 }
@@ -525,17 +546,23 @@ private fun DownloadsBanner(status: Map<String, DlStatus>, files: List<VideoFile
     val queued = status.values.count { it == DlStatus.Queued }
     val failed = status.values.count { it is DlStatus.Failed }
     val name = running?.let { e -> files.firstOrNull { it.fpath == e.key }?.name ?: e.key.substringAfterLast('\\') }
-    val text = buildString {
-        when (val st = running?.value) {
-            is DlStatus.Running -> append("Descargando $name · ${(st.progress * 100).toInt()} %" +
-                if (st.bytesPerSec > 0) " · ${String.format(ES, "%.1f", st.bytesPerSec / 1e6)} MB/s" else "")
-            is DlStatus.Retrying -> append("Reintentando $name (${st.attempt}): ${st.reason}")
-            else -> append("Descargas")
-        }
-        if (queued > 0) append(" · $queued en cola")
-        if (failed > 0) append(" · $failed con error")
+    val title = when (val st = running?.value) {
+        is DlStatus.Running -> "Descargando · ${(st.progress * 100).toInt()} %" +
+            if (st.bytesPerSec > 0) " · ${String.format(ES, "%.1f", st.bytesPerSec / 1e6)} MB/s" else ""
+        is DlStatus.Retrying -> "Reintentando descarga (${st.attempt})"
+        else -> "Descargas"
     }
-    MessageCard(text + "\nSe guardan en Galería › Movies/R1ProViewer. Puedes apagar la pantalla.", isError = false) {
-        OutlinedButton(onClick = { Downloads.cancelAll(context) }) { Text("Cancelar descargas") }
+    val detail = listOfNotNull(
+        name,
+        (running?.value as? DlStatus.Retrying)?.reason,
+        queued.takeIf { it > 0 }?.let { "$it en cola" },
+        failed.takeIf { it > 0 }?.let { "$it con error" },
+        "Se guardan en Galería › Movies/R1ProViewer; puedes apagar la pantalla.",
+    ).joinToString(" · ")
+    NoticeCard(R.drawable.ic_download, title, detail) {
+        (running?.value as? DlStatus.Running)?.let {
+            LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.weight(1f).height(6.dp).padding(top = 14.dp))
+        }
+        TextButton(onClick = { Downloads.cancelAll(context) }) { Text("Cancelar") }
     }
 }

@@ -423,34 +423,33 @@ fun PlayerScreen(
     fun ActionButtons() {
         val f = current
         val dl = f?.let { dlStatus[it.fpath] }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilledTonalButton(onClick = ::captureFrame, contentPadding = SmallPad) { Text("📷 Foto") }
-            FilledTonalButton(onClick = ::startClipMode, contentPadding = SmallPad) { Text("✂️ Clip") }
-            FilledTonalButton(
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ActionTile(R.drawable.ic_photo_camera, "Foto", ::captureFrame)
+            ActionTile(R.drawable.ic_content_cut, "Clip", ::startClipMode)
+            val isDown = f != null && f.name in downloaded
+            ActionTile(
+                if (isDown) R.drawable.ic_download_done else R.drawable.ic_download,
+                when {
+                    isDown -> "En el tel."
+                    dl is DlStatus.Running -> "${(dl.progress * 100).toInt()} %"
+                    dl != null -> "En cola"
+                    else -> "Descargar"
+                },
                 onClick = { f?.let { startDownload(listOf(it)) } },
-                enabled = f != null && dl == null && f.name !in downloaded,
-                contentPadding = SmallPad,
-            ) {
-                Text(
-                    when {
-                        f != null && f.name in downloaded -> "✔ Bajado"
-                        dl is DlStatus.Running -> "⬇ ${(dl.progress * 100).toInt()} %"
-                        dl != null -> "⬇ En cola"
-                        else -> "⬇ Bajar"
-                    },
-                )
-            }
-            FilledTonalButton(onClick = { confirmDelete = true }, contentPadding = SmallPad) { Text("🗑️") }
+                enabled = f != null && dl == null && !isDown,
+                tint = if (isDown) OkGreen else Color.White,
+            )
+            ActionTile(R.drawable.ic_delete, "Borrar", { confirmDelete = true })
         }
     }
 
     @Composable
     fun ToolButtons() {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { stepFrame(false) }, contentPadding = SmallPad) { Text("◀ cuadro") }
-            OutlinedButton(onClick = { stepFrame(true) }, contentPadding = SmallPad) { Text("cuadro ▶") }
-            OutlinedButton(onClick = ::cycleSpeed, contentPadding = SmallPad) { Text("⏱ ${speedLabel(speed)}") }
-            if (zoom > 1.01f) OutlinedButton(onClick = ::resetZoom, contentPadding = SmallPad) { Text("🔍 1×") }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ActionTile(R.drawable.ic_navigate_before, "Cuadro", { stepFrame(false) }, tint = Color(0xFFBDBDBD))
+            ActionTile(R.drawable.ic_navigate_next, "Cuadro", { stepFrame(true) }, tint = Color(0xFFBDBDBD))
+            ActionTile(R.drawable.ic_speed, speedLabel(speed), ::cycleSpeed, tint = if (speed != 1f) Amber else Color(0xFFBDBDBD))
+            if (zoom > 1.01f) ActionTile(R.drawable.ic_zoom_out, "Quitar zoom", ::resetZoom, tint = Amber)
         }
     }
 
@@ -614,7 +613,7 @@ fun PlayerScreen(
                     color = Color.Black.copy(alpha = 0.5f), shape = RoundedCornerShape(50),
                     modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clickable { resetZoom() },
                 ) {
-                    Text("🔍 ${"%.1f".format(zoom)}× · tocar para quitar", color = Color.White, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                    Text("Zoom ${"%.1f".format(zoom)}× · tocar para quitar", color = Color.White, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                 }
             }
             // En horizontal: el editor de clip flota abajo; las acciones, arriba con los controles.
@@ -631,7 +630,7 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(subtitle, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
-                        OutlinedButton(onClick = ::cycleSpeed, contentPadding = SmallPad) { Text("⏱ ${speedLabel(speed)}") }
+                        ActionTile(R.drawable.ic_speed, speedLabel(speed), ::cycleSpeed, tint = if (speed != 1f) Amber else Color.White)
                         ActionButtons()
                     }
                 }

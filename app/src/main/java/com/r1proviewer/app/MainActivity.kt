@@ -34,6 +34,8 @@ import com.r1proviewer.app.ui.DiagnosticsScreen
 import com.r1proviewer.app.ui.ListScreen
 import com.r1proviewer.app.ui.PlayerScreen
 import com.r1proviewer.app.ui.SettingsScreen
+import com.r1proviewer.app.ui.R1Theme
+import com.r1proviewer.app.ui.AppIcon
 import com.r1proviewer.app.ui.LiveScreen
 import com.r1proviewer.app.ui.LocalMedia
 import com.r1proviewer.app.ui.LocalPlayerScreen
@@ -65,7 +67,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+            R1Theme {
                 var screen by remember { mutableStateOf<Screen>(Screen.Videos) }
 
                 // Descargar: la 1ª vez pide permiso de notificaciones (para ver el progreso);
@@ -105,13 +107,13 @@ class MainActivity : ComponentActivity() {
                         NavigationBarItem(
                             selected = screen == Screen.Videos,
                             onClick = { screen = Screen.Videos },
-                            icon = { Icon(Icons.Default.Home, null) },
+                            icon = { AppIcon(R.drawable.ic_video_library, null) },
                             label = { Text("Intercomunicador") },
                         )
                         NavigationBarItem(
                             selected = screen == Screen.Phone,
                             onClick = { screen = Screen.Phone },
-                            icon = { Icon(Icons.Default.Phone, null) },
+                            icon = { AppIcon(R.drawable.ic_phone_android, null) },
                             label = { Text("En el teléfono") },
                         )
                     }
