@@ -14,7 +14,6 @@ import com.r1proviewer.app.download.Downloads
 import com.r1proviewer.app.net.ConnState
 import com.r1proviewer.app.net.MenuItem
 import com.r1proviewer.app.net.DeviceConnection
-import com.r1proviewer.app.net.DeviceWifi
 import com.r1proviewer.app.net.NovatekApi
 import com.r1proviewer.app.net.VideoFile
 import com.r1proviewer.app.net.friendlyError
@@ -315,7 +314,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _settings.update { it.copy(values = values, busy = null) }
                 toast(
                     when {
-                        values[cmd] == par -> "✔ Ajustado: $label"
+                        values[cmd] == par -> "Ajustado: $label"
                         r.ok -> "El equipo aceptó el cambio pero aún muestra otro valor; refresca en unos segundos."
                         else -> "El intercomunicador rechazó el cambio (Status ${r.status})."
                     },
@@ -335,7 +334,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val d = api.cmd(3005, str = now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")))
                 val t = api.cmd(3006, str = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")))
-                toast(if (d.ok && t.ok) "✔ Fecha y hora sincronizadas con el teléfono" else "Respuesta: fecha=${d.status}, hora=${t.status}")
+                toast(if (d.ok && t.ok) "Fecha y hora sincronizadas con el teléfono" else "Respuesta: fecha=${d.status}, hora=${t.status}")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -344,13 +343,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** ⚠️ Peligroso: la interfaz pide doble confirmación antes de llamar estos. */
+    /** PELIGROSO: la interfaz pide doble confirmación antes de llamar estos. */
     fun dangerous(cmd: Int, label: String) {
         viewModelScope.launch {
             _settings.update { it.copy(busy = "$label…") }
             try {
                 val r = api.cmd(cmd, par = if (cmd == 3010) 1 else null)
-                toast(if (r.ok) "✔ $label: hecho" else "$label: el equipo respondió Status ${r.status}")
+                toast(if (r.ok) "$label: hecho" else "$label: el equipo respondió Status ${r.status}")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -365,38 +364,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Manda un comando sin esperar respuesta (p. ej. apagar la vista en vivo al salir). */
     fun sendInBackground(cmd: Int, par: Int? = null) {
         viewModelScope.launch { quiet { api.cmd(cmd, par = par) } }
-    }
-
-    // ------------------------------------------------------------------ Conexión automática
-
-    private val _wifi = MutableStateFlow(DeviceWifi.load(app))
-    val wifi: StateFlow<DeviceWifi.Config> = _wifi.asStateFlow()
-
-    fun saveWifi(cfg: DeviceWifi.Config) {
-        DeviceWifi.save(getApplication(), cfg)
-        _wifi.value = cfg
-        AppLog.info("Conexión ${if (cfg.usable) "automática a '${cfg.ssid}'" else "manual"}")
-        // Se vuelve a pedir la red con el nuevo modo.
-        conn.stop()
-        conn.start()
-    }
-
-    /**
-     * Lee nombre y clave del Wi-Fi del propio intercomunicador (cmd 3029, solo lectura) y activa
-     * la conexión automática. Devuelve false si no se pudieron reconocer (se pide a mano).
-     */
-    suspend fun readWifiFromDevice(): Boolean {
-        val raw = quiet { api.cmd(3029).raw } ?: return false.also { toast("No se pudo leer: ¿estás conectado al intercomunicador?") }
-        val (ssid, pass) = DeviceWifi.parseCredentials(raw)
-        // No se registra la clave en el log: solo qué etiquetas trajo la respuesta.
-        AppLog.info("3029 etiquetas: " + com.r1proviewer.app.net.xmlLeaves(raw).joinToString { it.first })
-        if (ssid.isNullOrBlank() || pass.isNullOrBlank()) {
-            _wifi.value = _wifi.value.copy(ssid = ssid ?: _wifi.value.ssid)
-            return false
-        }
-        saveWifi(DeviceWifi.Config(auto = true, ssid = ssid, pass = pass))
-        toast("✔ Conexión automática activada para \"$ssid\"")
-        return true
     }
 
     // ------------------------------------------------------------------ Descargas
@@ -536,7 +503,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         try {
             val r = api.probe(f.urlPath, mapOf("Range" to "bytes=0-1023"), maxBytes = 1024)
-            out("Range inicio: HTTP ${r.code} ${if (r.code == 206) "✔" else "✘"} Accept-Ranges=${r.header("Accept-Ranges")} CR=${r.header("Content-Range")}")
+            out("Range inicio: HTTP ${r.code} ${if (r.code == 206) "OK" else "FALLA"} Accept-Ranges=${r.header("Accept-Ranges")} CR=${r.header("Content-Range")}")
             out("MP4: ${describeAtoms(r.body)}")
         } catch (e: Exception) {
             out("Range inicio ERROR: ${friendlyError(e)}")
@@ -560,7 +527,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val r = api.probe(f.urlPath + "?custom=1&cmd=$c", maxBytes = 600_000)
                 val jpeg = r.body.size > 2 && r.body[0] == 0xFF.toByte() && r.body[1] == 0xD8.toByte()
-                out("Miniatura $c: HTTP ${r.code} ${r.body.size} B ${if (jpeg) "✔ JPEG" else "✘ " + r.text().take(120).replace(Regex("\\s+"), " ")}")
+                out("Miniatura $c: HTTP ${r.code} ${r.body.size} B ${if (jpeg) "OK JPEG" else "FALLA " + r.text().take(120).replace(Regex("\\s+"), " ")}")
             } catch (e: Exception) {
                 out("Miniatura $c ERROR: ${friendlyError(e)}")
             }
@@ -568,7 +535,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val t0 = System.nanoTime()
             val jpg = api.extractFrame(f)
-            out("Fotograma: ${if (jpg != null) "✔ ${jpg.size} B" else "✘"} en ${"%.1f".format((System.nanoTime() - t0) / 1e9)} s")
+            out("Fotograma: ${if (jpg != null) "OK ${jpg.size} B" else "FALLA"} en ${"%.1f".format((System.nanoTime() - t0) / 1e9)} s")
         } catch (e: Exception) {
             out("Fotograma ERROR: ${e.javaClass.simpleName}: ${e.message}")
         }
@@ -598,7 +565,7 @@ fun describeAtoms(b: ByteArray): String {
         off += size
     }
     val verdict = when {
-        parts.any { it.startsWith("moov") } -> "moov al inicio ✔ (ideal para streaming)"
+        parts.any { it.startsWith("moov") } -> "moov al inicio (ideal para streaming)"
         parts.any { it.startsWith("mdat") } -> "mdat primero → el índice (moov) está al FINAL: para reproducir hace falta Range"
         else -> "no concluyente"
     }

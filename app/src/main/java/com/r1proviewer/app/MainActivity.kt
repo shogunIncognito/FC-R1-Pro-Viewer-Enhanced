@@ -47,6 +47,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 
 private sealed interface Screen {
     data object Videos : Screen
@@ -119,27 +124,35 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                when (val s = screen) {
-                    Screen.Phone -> PhoneScreen(onPlay = { screen = Screen.LocalPlay(it) }, bottomBar = bottomBar)
-                    is Screen.LocalPlay -> LocalPlayerScreen(s.media) { screen = Screen.Phone }
-                    Screen.Live -> LiveScreen(vm) { screen = Screen.Videos }
-                    Screen.Videos -> ListScreen(
-                        vm,
-                        onOpen = { f ->
-                            val all = (vm.list.value.files ?: listOf(f)).sortedBy { it.sortTime }
-                            screen = Screen.Play(all, all.indexOfFirst { it.fpath == f.fpath }.coerceAtLeast(0))
-                        },
-                        onDiagnostics = { screen = Screen.Diag },
-                        onAbout = { screen = Screen.About },
-                        onSettings = { screen = Screen.Settings },
-                        onLive = { screen = Screen.Live },
-                        startDownload = startDownload,
-                        bottomBar = bottomBar,
-                    )
-                    is Screen.Play -> PlayerScreen(s.files, s.start, vm, startDownload) { screen = Screen.Videos }
-                    Screen.Diag -> DiagnosticsScreen(vm) { screen = Screen.Videos }
-                    Screen.About -> AboutScreen(vm) { screen = Screen.Videos }
-                    Screen.Settings -> SettingsScreen(vm) { screen = Screen.Videos }
+                // Transición suave entre pantallas.
+                AnimatedContent(
+                    targetState = screen,
+                    contentKey = { it::class },
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                    label = "pantallas",
+                ) { s ->
+                    when (s) {
+                        Screen.Phone -> PhoneScreen(onPlay = { screen = Screen.LocalPlay(it) }, bottomBar = bottomBar)
+                        is Screen.LocalPlay -> LocalPlayerScreen(s.media) { screen = Screen.Phone }
+                        Screen.Live -> LiveScreen(vm) { screen = Screen.Videos }
+                        Screen.Videos -> ListScreen(
+                            vm,
+                            onOpen = { f ->
+                                val all = (vm.list.value.files ?: listOf(f)).sortedBy { it.sortTime }
+                                screen = Screen.Play(all, all.indexOfFirst { it.fpath == f.fpath }.coerceAtLeast(0))
+                            },
+                            onDiagnostics = { screen = Screen.Diag },
+                            onAbout = { screen = Screen.About },
+                            onSettings = { screen = Screen.Settings },
+                            onLive = { screen = Screen.Live },
+                            startDownload = startDownload,
+                            bottomBar = bottomBar,
+                        )
+                        is Screen.Play -> PlayerScreen(s.files, s.start, vm, startDownload) { screen = Screen.Videos }
+                        Screen.Diag -> DiagnosticsScreen(vm) { screen = Screen.Videos }
+                        Screen.About -> AboutScreen(vm) { screen = Screen.Videos }
+                        Screen.Settings -> SettingsScreen(vm) { screen = Screen.Videos }
+                    }
                 }
             }
         }

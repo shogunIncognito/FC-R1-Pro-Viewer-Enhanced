@@ -54,13 +54,18 @@ fun TripStrip(trip: Trip, globalPosMs: Long, thumbs: Thumbnails, onSeek: (Long) 
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         val start = trip.start?.format(HM) ?: "--:--"
         val end = trip.end?.format(HM) ?: "--:--"
-        Text(
-            "🏍 Viaje $start – $end · ${formatDuration(trip.durationSec)} · ${trip.files.size} trozo(s) · " +
-                "${fmtClock(globalPosMs)} / ${fmtClock(trip.durationSec * 1000)}",
-            color = Color(0xFFE0E0E0),
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-        )
+        androidx.compose.foundation.layout.Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppIcon(com.r1proviewer.app.R.drawable.ic_two_wheeler, null, Modifier.size(16.dp), tint = Amber)
+            Text(
+                "  Viaje $start – $end · ${formatDuration(trip.durationSec)} · ${trip.files.size} trozo(s) · " +
+                    "${fmtClock(globalPosMs)} / ${fmtClock(trip.durationSec * 1000)}",
+                color = Color(0xFFE0E0E0),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         LazyRow(state = state, contentPadding = PaddingValues(horizontal = 8.dp)) {
             items(minutes) { m ->
                 val ms = m * 60_000L + 5_000L // unos segundos dentro del minuto (evita cortes negros)

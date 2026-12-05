@@ -87,9 +87,12 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
 
     fun tryUrl(i: Int) {
         val url = RTSP_CANDIDATES[i % RTSP_CANDIDATES.size]
-        status = "Probando $url…"
+        // 1ª ronda por UDP (lo que usa RoadCam); 2ª ronda forzando TCP.
+        val tcp = i >= RTSP_CANDIDATES.size
+        status = "Probando $url${if (tcp) " (TCP)" else ""}…"
         val source = RtspMediaSource.Factory()
             .setTimeoutMs(8_000)
+            .setForceUseRtpTcp(tcp)
             .apply { vm.conn.network?.let { setSocketFactory(it.socketFactory) } }
             .createMediaSource(MediaItem.fromUri(url))
         player.setMediaSource(source)
@@ -107,7 +110,13 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                AppLog.error("En vivo ${RTSP_CANDIDATES[attempt % RTSP_CANDIDATES.size]}: ${error.errorCodeName}")
+                // Se anota la causa real (p. ej. "404 Not Found", "Connection refused").
+                var cause: Throwable? = error.cause
+                val causes = buildList { while (cause != null && size < 3) { add("${cause!!.javaClass.simpleName}: ${cause!!.message}"); cause = cause!!.cause } }
+                AppLog.error(
+                    "En vivo ${RTSP_CANDIDATES[attempt % RTSP_CANDIDATES.size]}${if (attempt >= RTSP_CANDIDATES.size) " TCP" else ""}: " +
+                        "${error.errorCodeName} · ${causes.joinToString(" ← ")}",
+                )
                 val next = attempt + 1
                 when {
                     next < RTSP_CANDIDATES.size -> { attempt = next; tryUrl(next) }

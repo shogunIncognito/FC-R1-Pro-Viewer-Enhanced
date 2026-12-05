@@ -3,6 +3,10 @@ package com.r1proviewer.app.ui
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -155,6 +159,7 @@ fun ListScreen(
                 )
             } else {
                 TopAppBar(
+                    navigationIcon = { AppLogo(36.dp, Modifier.padding(start = 12.dp, end = 4.dp)) },
                     title = {
                         Column {
                             Text("R1 Pro Viewer", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -197,8 +202,8 @@ fun ListScreen(
         },
         bottomBar = bottomBar,
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (ui.loading || ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Column(Modifier.padding(pad).fillMaxSize().animateContentSize()) {
+            if (ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             UpdatePanel(vm, showUpToDate = false)
             ConnectionNotice(conn, onReconnect = vm::reconnect)
             DownloadsBanner(dlStatus, ui.files.orEmpty())
@@ -222,25 +227,29 @@ fun ListScreen(
             }
             val files = visible
             when {
+                files == null && (ui.loading || conn is ConnState.Checking) -> SkeletonList()
                 files == null -> EmptyState(
                     R.drawable.ic_wifi,
-                    if (ui.loading) "Cargando videos…" else "Esperando al intercomunicador",
-                    if (ui.loading) "Pidiendo la lista al R1 Pro." else "Cuando el teléfono esté conectado a su Wi-Fi, aquí aparecerán tus grabaciones.",
+                    "Esperando al intercomunicador",
+                    "Cuando el teléfono esté conectado a su Wi-Fi, aquí aparecerán tus grabaciones.",
                 )
                 files.isEmpty() -> EmptyState(
                     R.drawable.ic_video_library,
                     if (dayFilter != null) "Sin videos ese día" else "Memoria vacía",
                     if (dayFilter != null) "Elige otro día en el calendario." else "No hay grabaciones en el intercomunicador.",
                 )
-                else -> FileList(
-                    files, vm.thumbs, selected, dlStatus, downloaded,
-                    onClick = { f -> if (selecting) vm.toggleSelected(f) else onOpen(f) },
-                    onLongClick = vm::toggleSelected,
-                    onDayClick = { items ->
-                        if (selecting) vm.setSelected(items, !items.all { it.fpath in selected })
-                    },
-                    onTripToggle = { items -> vm.setSelected(items, !items.all { it.fpath in selected }) },
-                )
+                // Deslizar hacia abajo para refrescar la lista.
+                else -> PullToRefreshBox(isRefreshing = ui.loading, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
+                    FileList(
+                        files, vm.thumbs, selected, dlStatus, downloaded,
+                        onClick = { f -> if (selecting) vm.toggleSelected(f) else onOpen(f) },
+                        onLongClick = vm::toggleSelected,
+                        onDayClick = { items ->
+                            if (selecting) vm.setSelected(items, !items.all { it.fpath in selected })
+                        },
+                        onTripToggle = { items -> vm.setSelected(items, !items.all { it.fpath in selected }) },
+                    )
+                }
             }
         }
     }
@@ -308,8 +317,7 @@ private fun ConnectionNotice(state: ConnState, onReconnect: () -> Unit) {
         ConnState.Searching -> NoticeCard(
             R.drawable.ic_wifi_off,
             "Conecta el teléfono al intercomunicador",
-            "Enciende el Wi-Fi del R1 Pro y conéctate a la red FreedConn. Si el teléfono avisa que no tiene internet, elige mantener la conexión. " +
-                "Tip: en Ajustes puedes activar la conexión automática.",
+            "Enciende el Wi-Fi del R1 Pro y conéctate a la red FreedConn. Si el teléfono avisa que no tiene internet, elige mantener la conexión.",
         ) {
             Button(onClick = openWifi) { Text("Abrir Wi-Fi") }
             OutlinedButton(onClick = onReconnect) { Text("Reconectar") }
@@ -357,12 +365,12 @@ private fun FileList(
                 if (trip.files.size == 1) {
                     val f = trip.first
                     item(key = f.fpath) {
-                        VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick)
+                        Box(Modifier.animateItem()) { VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick) }
                     }
                 } else {
                     val open = expanded[trip.id] == true
                     item(key = "t-${trip.id}") {
-                        TripCard(
+                        Box(Modifier.animateItem()) { TripCard(
                             trip, thumbs, selecting,
                             allSelected = trip.files.all { it.fpath in selected },
                             expanded = open,
@@ -370,11 +378,11 @@ private fun FileList(
                             onClick = { if (selecting) onTripToggle(trip.files) else onClick(trip.first) },
                             onLongClick = { onTripToggle(trip.files) },
                             onToggleExpand = { expanded[trip.id] = !open },
-                        )
+                        ) }
                     }
                     if (open) {
                         items(trip.files, key = { it.fpath }) { f ->
-                            Box(Modifier.padding(start = 24.dp)) {
+                            Box(Modifier.animateItem().padding(start = 24.dp)) {
                                 VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, compact = true)
                             }
                         }
@@ -525,14 +533,21 @@ private fun ItemCard(
 @Composable
 private fun Thumb(f: VideoFile, thumbs: Thumbnails, modifier: Modifier) {
     var bmp by remember(f.name) { mutableStateOf(thumbs.cached(f)) }
+    var loading by remember(f.name) { mutableStateOf(bmp == null) }
     // Solo se pide cuando la fila es visible; si se sale de pantalla, se cancela.
-    LaunchedEffect(f.name) { if (bmp == null) bmp = thumbs.load(f) }
+    LaunchedEffect(f.name) {
+        if (bmp == null) bmp = thumbs.load(f)
+        loading = false
+    }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-        val b = bmp
-        if (b != null) {
-            Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        } else {
-            AppIcon(R.drawable.ic_videocam, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+        Crossfade(targetState = bmp, animationSpec = tween(350), label = "thumb") { b ->
+            when {
+                b != null -> Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                loading -> Box(Modifier.fillMaxSize().shimmer())
+                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AppIcon(R.drawable.ic_videocam, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                }
+            }
         }
     }
 }

@@ -36,9 +36,23 @@ val KNOWN_SETTINGS = listOf(
     SettingDef(2004, "WDR / HDR", "Mejora contraluces y escenas con mucha diferencia de luz.", OFF_ON),
     SettingDef(2005, "Exposición (EV)", "Brillo de la imagen.", null),
     SettingDef(2011, "Sensor de impacto (G-sensor)", "Protege automáticamente el video cuando detecta un golpe.", opts("Apagado", "Baja", "Media", "Alta")),
-    SettingDef(2006, "Detección de movimiento", "Graba solo cuando hay movimiento delante de la cámara.", OFF_ON),
-    SettingDef(2012, "Grabación automática", "Empezar a grabar al encender (nombre probable del ajuste 2012).", OFF_ON),
-    SettingDef(3007, "Apagado automático", "Apagar el equipo tras un tiempo sin uso.", null),
+    SettingDef(
+        2006, "Detección de movimiento",
+        "Si está encendida, la cámara SOLO graba mientras ve movimiento y se detiene cuando todo está quieto " +
+            "(pensado para autos estacionados). En el casco conviene dejarla apagada.",
+        OFF_ON,
+    ),
+    SettingDef(
+        2012, "Grabación automática",
+        "Empezar a grabar sola al encender la cámara. El equipo no informa el nombre exacto de este ajuste; " +
+            "es su significado más probable. Recomendado: encendido.",
+        OFF_ON, guess = true,
+    ),
+    SettingDef(
+        3007, "Apagado automático",
+        "Apaga el equipo tras un tiempo sin uso. Recomendado: apagado, para que no se apague en un viaje.",
+        opts("Apagado", "1 min", "2 min", "3 min", "5 min", "10 min"), guess = true,
+    ),
 )
 
 /** Comandos que NUNCA se muestran como ajuste editable aunque 3031 los describa. */

@@ -90,12 +90,6 @@ class ParsersTest {
     }
 
     @Test
-    fun wifiCredentials_findTagsByName() {
-        val xml = "<Function><Cmd>3029</Cmd><Status>0</Status><SSID>FreedConn_R1</SSID><PASSPHRASE>12345678</PASSPHRASE></Function>"
-        assertEquals("FreedConn_R1" to "12345678", com.r1proviewer.app.net.DeviceWifi.parseCredentials(xml))
-    }
-
-    @Test
     fun prettyOption_names() {
         assertEquals("3 min", prettyOption("CYCLIC_REC_3MIN"))
         assertEquals("Apagado", prettyOption("OFF"))

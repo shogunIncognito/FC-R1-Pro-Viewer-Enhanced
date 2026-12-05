@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -334,15 +336,6 @@ fun PlayerScreen(
         seekHintNonce++
     }
 
-    /** Un cuadro adelante/atrás (en pausa). */
-    fun stepFrame(forward: Boolean) {
-        player.pause()
-        val fps = player.videoFormat?.frameRate?.takeIf { it > 0 } ?: 30f
-        val step = (1000f / fps).toLong().coerceAtLeast(1)
-        player.setSeekParameters(SeekParameters.EXACT)
-        player.seekTo((player.currentPosition + if (forward) step else -step).coerceAtLeast(0))
-    }
-
     fun cycleSpeed() {
         speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.size]
         player.setPlaybackSpeed(speed)
@@ -440,16 +433,8 @@ fun PlayerScreen(
                 tint = if (isDown) OkGreen else Color.White,
             )
             ActionTile(R.drawable.ic_delete, "Borrar", { confirmDelete = true })
-        }
-    }
-
-    @Composable
-    fun ToolButtons() {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ActionTile(R.drawable.ic_navigate_before, "Cuadro", { stepFrame(false) }, tint = Color(0xFFBDBDBD))
-            ActionTile(R.drawable.ic_navigate_next, "Cuadro", { stepFrame(true) }, tint = Color(0xFFBDBDBD))
-            ActionTile(R.drawable.ic_speed, speedLabel(speed), ::cycleSpeed, tint = if (speed != 1f) Amber else Color(0xFFBDBDBD))
-            if (zoom > 1.01f) ActionTile(R.drawable.ic_zoom_out, "Quitar zoom", ::resetZoom, tint = Amber)
+            ActionTile(R.drawable.ic_speed, speedLabel(speed), ::cycleSpeed, tint = if (speed != 1f) Amber else Color.White)
+            if (zoom > 1.01f) ActionTile(R.drawable.ic_zoom_out, "Sin zoom", ::resetZoom, tint = Amber)
         }
     }
 
@@ -459,7 +444,10 @@ fun PlayerScreen(
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth()) {
                 Text(fmtClock(clipStart), color = Color(0xFFFFC107), modifier = Modifier.weight(1f))
-                Text("✂️ ${fmtClock((clipEnd - clipStart).coerceAtLeast(0))}", color = Color.White, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon(R.drawable.ic_content_cut, null, Modifier.size(16.dp), tint = Color.White)
+                    Text(" ${fmtClock((clipEnd - clipStart).coerceAtLeast(0))}", color = Color.White)
+                }
                 Text(fmtClock(clipEnd), color = Color(0xFFFFC107), modifier = Modifier.weight(1f), textAlign = TextAlign.End)
             }
             ClipTimeline(
@@ -533,6 +521,8 @@ fun PlayerScreen(
                     (LayoutInflater.from(ctx).inflate(R.layout.player_view, null) as PlayerView).apply {
                         this.player = player
                         keepScreenOn = true
+                        // Los controles solo aparecen al tocar (no solos al cargar/adelantar).
+                        controllerAutoShow = false
                         setShowPreviousButton(true)
                         setShowNextButton(true)
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
@@ -577,7 +567,9 @@ fun PlayerScreen(
                         setOnTouchListener { v, ev ->
                             scaleDetector.onTouchEvent(ev)
                             if (!scaleDetector.isInProgress) detector.onTouchEvent(ev)
-                            if (ev.action == MotionEvent.ACTION_UP) v.performClick()
+                            // Sin performClick(): en PlayerView alterna los controles por su cuenta y
+                            // provocaba que se ocultaran y volvieran a salir (y que salieran al adelantar).
+                            if (ev.action == MotionEvent.ACTION_UP) v.cancelLongPress()
                             true
                         }
                         playerView = this
@@ -593,18 +585,27 @@ fun PlayerScreen(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            seekHint?.let { (fwd, secs) ->
+            // Efecto de doble toque: ícono ±10 s que aparece y se desvanece en el lado tocado.
+            var lastHint by remember { mutableStateOf(true to 10) }
+            seekHint?.let { lastHint = it }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = seekHint != null,
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.7f),
+                exit = androidx.compose.animation.fadeOut(),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val (fwd, secs) = lastHint
                 Box(
-                    Modifier.fillMaxSize().padding(horizontal = 48.dp),
+                    Modifier.fillMaxSize().padding(horizontal = 40.dp),
                     contentAlignment = if (fwd) Alignment.CenterEnd else Alignment.CenterStart,
                 ) {
-                    Surface(color = Color.Black.copy(alpha = 0.5f), shape = RoundedCornerShape(50)) {
-                        Text(
-                            if (fwd) "$secs s ⏩" else "⏪ $secs s",
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
+                    Column(
+                        Modifier.size(96.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        AppIcon(if (fwd) R.drawable.ic_forward_10 else R.drawable.ic_replay_10, null, Modifier.size(40.dp), tint = Color.White)
+                        Text("${if (fwd) "+" else "−"}$secs s", color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -630,7 +631,6 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(subtitle, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
-                        ActionTile(R.drawable.ic_speed, speedLabel(speed), ::cycleSpeed, tint = if (speed != 1f) Amber else Color.White)
                         ActionButtons()
                     }
                 }
@@ -652,7 +652,6 @@ fun PlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     ActionButtons()
-                    ToolButtons()
                     trip?.takeIf { it.durationSec > 90 }?.let { t ->
                         TripStrip(t, globalPos, vm.thumbs, onSeek = { ms ->
                             player.setSeekParameters(SeekParameters.EXACT)

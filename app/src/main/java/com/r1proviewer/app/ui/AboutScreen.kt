@@ -51,6 +51,8 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
         Column(
             Modifier.padding(pad).fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         ) {
+            AppLogo(72.dp)
+            Spacer(Modifier.height(12.dp))
             Text("R1 Pro Viewer", style = MaterialTheme.typography.headlineSmall)
             Text("Versión ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
             Spacer(Modifier.height(8.dp))
@@ -103,7 +105,7 @@ fun UpdatePanel(vm: AppViewModel, showUpToDate: Boolean) {
         UpdateState.Idle -> if (showUpToDate) Button(onClick = { vm.checkForUpdate() }) { Text("Buscar actualización") }
         UpdateState.Checking -> if (showUpToDate) Text("Buscando…")
         UpdateState.UpToDate -> if (showUpToDate) Column {
-            Text("✔ Tienes la última versión.")
+            Text("Tienes la última versión.")
             Button(onClick = { vm.checkForUpdate() }) { Text("Buscar de nuevo") }
         }
         is UpdateState.Available -> MessageCard(
