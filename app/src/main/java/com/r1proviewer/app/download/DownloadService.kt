@@ -67,6 +67,7 @@ class DownloadService : Service() {
     override fun onCreate() {
         super.onCreate()
         cm = getSystemService(ConnectivityManager::class.java)
+        com.r1proviewer.app.AppLog.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Descargas", NotificationManager.IMPORTANCE_LOW))
     }
@@ -165,6 +166,7 @@ class DownloadService : Service() {
                 val n = awaitNetwork() ?: throw IOException("No hay conexión con el Wi-Fi del intercomunicador")
                 downloadOne(f, client(n))
                 Downloads.finished(this, f)
+                com.r1proviewer.app.AppLog.info("Descarga completa: ${f.name}")
                 return
             } catch (e: CancellationException) {
                 throw e
@@ -174,6 +176,7 @@ class DownloadService : Service() {
                 lastDone = done
                 attempt++
                 val reason = friendlyError(e)
+                com.r1proviewer.app.AppLog.error("Descarga ${f.name} (intento ${attempt + 1}): $reason")
                 if (attempt >= MAX_ATTEMPTS) {
                     Downloads.update(f, DlStatus.Failed(reason))
                     return

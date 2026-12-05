@@ -77,6 +77,12 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
                 "No afiliada a FreedConn ni a los autores de RoadCam.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            vm.currentReleaseNotes()?.let { (name, notes) ->
+                Spacer(Modifier.height(24.dp))
+                Text("Novedades de esta versión", style = MaterialTheme.typography.titleMedium)
+                Text(name, style = MaterialTheme.typography.bodySmall)
+                Text(notes, style = MaterialTheme.typography.bodyMedium)
+            }
             Spacer(Modifier.height(24.dp))
             Text("Actualizaciones", style = MaterialTheme.typography.titleMedium)
             if (!vm.updater.enabled) {

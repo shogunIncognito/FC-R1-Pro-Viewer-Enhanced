@@ -1,6 +1,5 @@
 package com.r1proviewer.app.net
 
-import android.net.Uri
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -21,7 +20,7 @@ data class VideoFile(
 ) {
     /** "A:\Novatek\Movie\X.MP4" → "/Novatek/Movie/X.MP4" (URL-encoded por segmento). */
     val urlPath: String = "/" + fpath.substringAfter(':').replace('\\', '/').trim('/')
-        .split('/').joinToString("/") { Uri.encode(it) }
+        .split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
 
     val url: String get() = BASE_URL + urlPath
 

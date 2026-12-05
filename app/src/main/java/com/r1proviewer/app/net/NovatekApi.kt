@@ -68,7 +68,12 @@ class NovatekApi(private val conn: DeviceConnection) {
             val req = Request.Builder().url(BASE_URL + pathQuery)
                 .apply { headers.forEach { (k, v) -> header(k, v) } }
                 .build()
-            conn.client.newCall(req).execute().use(block)
+            try {
+                conn.client.newCall(req).execute().use(block)
+            } catch (e: java.io.IOException) {
+                com.r1proviewer.app.AppLog.error("HTTP $pathQuery → ${e.javaClass.simpleName}: ${e.message}")
+                throw e
+            }
         }
     }
 

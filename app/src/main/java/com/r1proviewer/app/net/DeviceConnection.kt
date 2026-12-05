@@ -92,6 +92,7 @@ class DeviceConnection(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun detach() {
+        if (network != null) com.r1proviewer.app.AppLog.info("Wi-Fi del intercomunicador perdido")
         probeJob?.cancel()
         network = null
         cm.bindProcessToNetwork(null)
@@ -112,6 +113,7 @@ class DeviceConnection(context: Context, private val scope: CoroutineScope) {
                 friendlyError(e) + gatewayHint()
             }
             _state.value = if (error == null) ConnState.Ready else ConnState.NotReachable(error)
+            com.r1proviewer.app.AppLog.info(if (error == null) "Conexión OK (${describe()})" else "Conexión falló: $error")
         }
     }
 

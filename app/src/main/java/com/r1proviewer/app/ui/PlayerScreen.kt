@@ -163,6 +163,7 @@ fun PlayerScreen(
             override fun onPlayerError(e: PlaybackException) {
                 val cause = e.cause?.let { friendlyError(it) } ?: ""
                 error = "No se pudo reproducir (${e.errorCodeName}).\n$cause"
+                com.r1proviewer.app.AppLog.error("Reproductor ${playlist.getOrNull(index)?.name}: ${e.errorCodeName}", e)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {

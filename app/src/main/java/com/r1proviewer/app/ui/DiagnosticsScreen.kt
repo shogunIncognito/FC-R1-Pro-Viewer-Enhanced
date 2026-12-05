@@ -25,6 +25,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -76,6 +77,17 @@ fun DiagnosticsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                     context.startActivity(Intent.createChooser(send, "Compartir diagnóstico"))
                 }, enabled = text.isNotEmpty()) { Text("Compartir") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    com.r1proviewer.app.AppLog.file()?.takeIf { it.exists() }?.let {
+                        com.r1proviewer.app.shareFile(context, it, "text/plain")
+                    } ?: Toast.makeText(context, "El registro está vacío", Toast.LENGTH_SHORT).show()
+                }) { Text("Compartir registro") }
+                TextButton(onClick = {
+                    com.r1proviewer.app.AppLog.clear()
+                    Toast.makeText(context, "Registro borrado", Toast.LENGTH_SHORT).show()
+                }) { Text("Borrar registro") }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = heartbeat, onCheckedChange = vm::setHeartbeat)

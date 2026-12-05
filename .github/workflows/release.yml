@@ -34,7 +34,8 @@ jobs:
           R1_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           R1_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           R1_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: bash ./gradlew assembleRelease --no-daemon
+        # Primero las pruebas automáticas: si fallan, no se publica ninguna versión.
+        run: bash ./gradlew testReleaseUnitTest assembleRelease --no-daemon
 
       - name: Versión
         id: v

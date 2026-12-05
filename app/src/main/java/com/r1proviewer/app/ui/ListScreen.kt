@@ -87,6 +87,13 @@ fun formatSize(bytes: Long): String = when {
     else -> String.format(ES, "%.1f MB", bytes / 1e6)
 }
 
+/** Bytes por segundo de grabación, promediando los videos con duración real conocida. */
+fun recordingBytesPerSecond(files: List<VideoFile>): Long? {
+    val real = files.filter { !it.durationIsEstimate && it.durationSec > 30 }
+    val secs = real.sumOf { it.durationSec }
+    return if (secs > 0) (real.sumOf { it.size } / secs).takeIf { it > 0 } else null
+}
+
 fun formatDuration(sec: Long): String = when {
     sec < 60 -> "$sec s"
     sec < 3600 -> if (sec % 60 == 0L) "${sec / 60} min" else "${sec / 60} min ${sec % 60} s"
@@ -254,7 +261,11 @@ private fun ConnectionBanner(state: ConnState, ui: com.r1proviewer.app.ListUi, o
             val info = buildList {
                 add("● Conectado")
                 ui.files?.let { add("${it.size} videos") }
-                ui.freeBytes?.let { add("libre: ${formatSize(it)}") }
+                ui.freeBytes?.let { free ->
+                    // Informativo: minutos de grabación que caben, según el tamaño real de tus videos.
+                    val mins = ui.files?.let { recordingBytesPerSecond(it) }?.let { bps -> free / bps / 60 }
+                    add("libre: ${formatSize(free)}" + (mins?.let { " (≈ $it min de grabación)" } ?: ""))
+                }
             }.joinToString(" · ")
             Text(
                 info,

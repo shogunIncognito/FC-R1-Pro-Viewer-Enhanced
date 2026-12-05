@@ -14,6 +14,15 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +72,17 @@ class MainActivity : ComponentActivity() {
                             vm.download(files)
                         }
                     }
+                }
+
+                // "Novedades" tras una actualización (una sola vez).
+                val whatsNew by vm.whatsNew.collectAsState()
+                whatsNew?.let { (name, notes) ->
+                    AlertDialog(
+                        onDismissRequest = vm::dismissWhatsNew,
+                        title = { Text("Novedades · $name") },
+                        text = { Text(notes, modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) },
+                        confirmButton = { TextButton(onClick = vm::dismissWhatsNew) { Text("¡Listo!") } },
+                    )
                 }
 
                 when (val s = screen) {

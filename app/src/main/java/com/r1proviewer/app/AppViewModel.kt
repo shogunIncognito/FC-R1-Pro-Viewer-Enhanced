@@ -107,6 +107,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun downloadUpdate(info: UpdateInfo) {
         if (_update.value is UpdateState.Downloading) return
         _update.value = UpdateState.Downloading(info, 0f)
+        // Se guardan las notas para mostrarlas como "Novedades" al abrir la versión nueva.
+        prefs.edit()
+            .putInt("whatsnew_code", info.versionCode)
+            .putString("whatsnew_name", info.name)
+            .putString("whatsnew_notes", info.notes)
+            .putBoolean("whatsnew_shown", false)
+            .apply()
         viewModelScope.launch {
             _update.value = try {
                 val apk = updater.download(info) { p -> _update.value = UpdateState.Downloading(info, p) }
@@ -119,7 +126,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun installUpdate(apk: java.io.File) = updater.install(apk)
 
+    private val prefs = app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE)
+
+    /** Novedades de la versión instalada (las notas del release de GitHub), si existen. */
+    fun currentReleaseNotes(): Pair<String, String>? {
+        if (prefs.getInt("whatsnew_code", -1) != BuildConfig.VERSION_CODE) return null
+        val notes = prefs.getString("whatsnew_notes", null)?.takeIf { it.isNotBlank() } ?: return null
+        return (prefs.getString("whatsnew_name", null) ?: BuildConfig.VERSION_NAME) to notes
+    }
+
+    private val _whatsNew = MutableStateFlow<Pair<String, String>?>(null)
+    /** Se muestra una sola vez, al abrir por primera vez una versión recién actualizada. */
+    val whatsNew: StateFlow<Pair<String, String>?> = _whatsNew.asStateFlow()
+
+    fun dismissWhatsNew() {
+        _whatsNew.value = null
+        prefs.edit().putBoolean("whatsnew_shown", true).apply()
+    }
+
     init {
+        AppLog.init(app)
+        AppLog.info("App abierta · versión ${BuildConfig.VERSION_NAME}")
+        if (!prefs.getBoolean("whatsnew_shown", true)) _whatsNew.value = currentReleaseNotes()
         Downloads.init(app)
         checkForUpdate(silent = true)
         conn.start()
@@ -210,6 +238,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 log += "${f.name}: ${api.deleteFile(f)}"
             }
             lastDeleteLog = log.joinToString("\n")
+            AppLog.info("Borrado: " + log.joinToString(" | "))
             val remaining = try {
                 api.listFiles()
             } catch (e: CancellationException) {
@@ -362,7 +391,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val t = clipExporter.start(
             f, startMs, endMs, out,
             onDone = { _clip.value = ClipState.Done(it) },
-            onError = { _clip.value = ClipState.Failed(it) },
+            onError = { _clip.value = ClipState.Failed(it); AppLog.error("Clip ${f.name}: $it") },
         )
         viewModelScope.launch {
             val holder = ProgressHolder()
@@ -506,6 +535,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         out("Últ. error miniaturas: ${thumbs.lastError ?: "ninguno"}")
         out("Últ. borrado: ${lastDeleteLog?.replace("\n", " | ") ?: "ninguno"}")
+        out("\n== Registro (últimas 25 líneas) ==")
+        out(AppLog.tail(25).lines().joinToString("\n") { it.take(160) })
     }
 
     override fun onCleared() {
