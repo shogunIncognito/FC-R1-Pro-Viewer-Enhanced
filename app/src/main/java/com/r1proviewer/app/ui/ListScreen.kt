@@ -2,10 +2,12 @@ package com.r1proviewer.app.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,13 +23,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,6 +44,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,9 +73,11 @@ private val ES = Locale.forLanguageTag("es")
 private val DAY_FMT = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM 'de' yyyy", ES)
 private val HOUR_FMT = DateTimeFormatter.ofPattern("HH:mm")
 
-fun formatSize(bytes: Long): String =
-    if (bytes >= 1_000_000_000) String.format(ES, "%.1f GB", bytes / 1e9)
-    else String.format(ES, "%d MB", bytes / 1_000_000)
+fun formatSize(bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> String.format(ES, "%.1f GB", bytes / 1e9)
+    bytes >= 10_000_000 -> String.format(ES, "%d MB", bytes / 1_000_000)
+    else -> String.format(ES, "%.1f MB", bytes / 1e6)
+}
 
 fun formatDuration(sec: Long): String = when {
     sec < 60 -> "$sec s"
@@ -81,23 +90,50 @@ fun formatDuration(sec: Long): String = when {
 fun ListScreen(vm: AppViewModel, onOpen: (VideoFile) -> Unit, onDiagnostics: () -> Unit, onAbout: () -> Unit) {
     val conn by vm.conn.state.collectAsStateWithLifecycle()
     val ui by vm.list.collectAsStateWithLifecycle()
+    val selected by vm.selected.collectAsStateWithLifecycle()
+    val selecting = selected.isNotEmpty()
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = selecting) { vm.clearSelection() }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("R1 Pro Viewer") },
-                actions = {
-                    IconButton(onClick = vm::refresh) { Icon(Icons.Default.Refresh, "Refrescar lista") }
-                    IconButton(onClick = onDiagnostics) { Icon(Icons.Default.Build, "Diagnóstico") }
-                    IconButton(onClick = onAbout) { Icon(Icons.Default.Info, "Acerca de") }
-                },
-            )
+            if (selecting) {
+                val selFiles = ui.files.orEmpty().filter { it.fpath in selected }
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = vm::clearSelection) { Icon(Icons.Default.Close, "Cancelar selección") }
+                    },
+                    title = {
+                        Column {
+                            Text("${selected.size} seleccionado(s)")
+                            Text(formatSize(selFiles.sumOf { it.size }), style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = { vm.setSelected(ui.files.orEmpty(), true) }) { Text("Todos") }
+                        IconButton(onClick = { confirmDelete = true }, enabled = ui.busy == null) {
+                            Icon(Icons.Default.Delete, "Borrar seleccionados")
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("R1 Pro Viewer") },
+                    actions = {
+                        IconButton(onClick = vm::refresh) { Icon(Icons.Default.Refresh, "Refrescar lista") }
+                        IconButton(onClick = onDiagnostics) { Icon(Icons.Default.Build, "Diagnóstico") }
+                        IconButton(onClick = onAbout) { Icon(Icons.Default.Info, "Acerca de") }
+                    },
+                )
+            }
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             UpdatePanel(vm, showUpToDate = false)
-            ConnectionBanner(conn, onReconnect = vm::reconnect)
-            if (ui.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            ConnectionBanner(conn, ui, onReconnect = vm::reconnect)
+            if (ui.loading || ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            ui.busy?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
             ui.error?.let { msg ->
                 MessageCard(msg, isError = true) {
                     Button(onClick = vm::refresh) { Text("Reintentar") }
@@ -107,9 +143,36 @@ fun ListScreen(vm: AppViewModel, onOpen: (VideoFile) -> Unit, onDiagnostics: () 
             when {
                 files == null -> CenterText(if (ui.loading) "Cargando lista de videos…" else "Esperando conexión con el intercomunicador…")
                 files.isEmpty() -> CenterText("No hay videos en la memoria del intercomunicador.")
-                else -> FileList(files, vm.thumbs, onOpen)
+                else -> FileList(
+                    files, vm.thumbs, selected,
+                    onClick = { f -> if (selecting) vm.toggleSelected(f) else onOpen(f) },
+                    onLongClick = vm::toggleSelected,
+                    onDayClick = { items ->
+                        if (selecting) vm.setSelected(items, !items.all { it.fpath in selected })
+                    },
+                )
             }
         }
+    }
+
+    if (confirmDelete) {
+        val targets = ui.files.orEmpty().filter { it.fpath in selected }
+        val protected = targets.count { it.readOnly }
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("¿Borrar ${targets.size} video(s)?") },
+            text = {
+                Text(
+                    "Se borrarán ${formatSize(targets.sumOf { it.size })} de la memoria del intercomunicador. " +
+                        "No se puede deshacer." +
+                        if (protected > 0) "\n\n$protected están marcados como PROTEGIDOS; puede que no se dejen borrar." else "",
+                )
+            },
+            confirmButton = {
+                Button(onClick = { confirmDelete = false; vm.deleteFiles(targets) }) { Text("Borrar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+        )
     }
 }
 
@@ -121,16 +184,23 @@ private fun CenterText(text: String) {
 }
 
 @Composable
-private fun ConnectionBanner(state: ConnState, onReconnect: () -> Unit) {
+private fun ConnectionBanner(state: ConnState, ui: com.r1proviewer.app.ListUi, onReconnect: () -> Unit) {
     val context = LocalContext.current
     val openWifi = { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
     when (state) {
-        ConnState.Ready -> Text(
-            "● Conectado al intercomunicador",
-            color = Color(0xFF2E7D32),
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
+        ConnState.Ready -> {
+            val info = buildList {
+                add("● Conectado")
+                ui.files?.let { add("${it.size} videos") }
+                ui.freeBytes?.let { add("libre: ${formatSize(it)}") }
+            }.joinToString(" · ")
+            Text(
+                info,
+                color = Color(0xFF2E7D32),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
         ConnState.Checking -> MessageCard("Comprobando conexión con 192.168.1.254…", isError = false) {}
         ConnState.Searching -> MessageCard(
             "Buscando la red Wi-Fi del intercomunicador.\n\n" +
@@ -167,13 +237,23 @@ fun MessageCard(text: String, isError: Boolean, buttons: @Composable () -> Unit)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileList(files: List<VideoFile>, thumbs: Thumbnails, onOpen: (VideoFile) -> Unit) {
+private fun FileList(
+    files: List<VideoFile>,
+    thumbs: Thumbnails,
+    selected: Set<String>,
+    onClick: (VideoFile) -> Unit,
+    onLongClick: (VideoFile) -> Unit,
+    onDayClick: (List<VideoFile>) -> Unit,
+) {
     val groups = remember(files) { files.groupBy { it.day } }
+    val selecting = selected.isNotEmpty()
     LazyColumn(Modifier.fillMaxSize()) {
         groups.forEach { (day, items) ->
-            stickyHeader(key = "h-$day") { DayHeader(day, items) }
+            stickyHeader(key = "h-$day") {
+                DayHeader(day, items, selecting, allSelected = items.all { it.fpath in selected }) { onDayClick(items) }
+            }
             items(items, key = { it.fpath }) { f ->
-                FileRow(f, thumbs, onOpen)
+                FileRow(f, thumbs, selecting, f.fpath in selected, onClick, onLongClick)
                 HorizontalDivider()
             }
         }
@@ -181,28 +261,43 @@ private fun FileList(files: List<VideoFile>, thumbs: Thumbnails, onOpen: (VideoF
 }
 
 @Composable
-private fun DayHeader(day: LocalDate?, items: List<VideoFile>) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(
-                day?.format(DAY_FMT)?.replaceFirstChar { it.titlecase(ES) } ?: "Sin fecha",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "${items.size} videos · ${formatDuration(items.sumOf { it.durationSec })} · ${formatSize(items.sumOf { it.size })}",
-                style = MaterialTheme.typography.bodySmall,
-            )
+private fun DayHeader(day: LocalDate?, items: List<VideoFile>, selecting: Boolean, allSelected: Boolean, onClick: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().clickable(enabled = selecting, onClick = onClick)) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    day?.format(DAY_FMT)?.replaceFirstChar { it.titlecase(ES) } ?: "Sin fecha",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "${items.size} videos · ${formatDuration(items.sumOf { it.durationSec })} · ${formatSize(items.sumOf { it.size })}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (selecting) Checkbox(checked = allSelected, onCheckedChange = { onClick() })
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileRow(f: VideoFile, thumbs: Thumbnails, onOpen: (VideoFile) -> Unit) {
+private fun FileRow(
+    f: VideoFile,
+    thumbs: Thumbnails,
+    selecting: Boolean,
+    isSelected: Boolean,
+    onClick: (VideoFile) -> Unit,
+    onLongClick: (VideoFile) -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().clickable { onOpen(f) }.padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth()
+            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .combinedClickable(onClick = { onClick(f) }, onLongClick = { onLongClick(f) })
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selecting) Checkbox(checked = isSelected, onCheckedChange = { onClick(f) })
         Thumb(f, thumbs, Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(6.dp)))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

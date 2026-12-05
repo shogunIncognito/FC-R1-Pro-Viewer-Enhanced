@@ -104,6 +104,29 @@ class NovatekApi(private val conn: DeviceConnection) {
         if (isJpeg && bytes.size < 1_000_000) bytes else null
     }
 
+    /**
+     * Borra un archivo. 1º cmd 4003 (soportado según 3002); si no responde Status 0, usa el enlace
+     * "?del=1" que muestra el explorador web del intercomunicador. Quien llama debe confirmar
+     * volviendo a pedir la lista. Devuelve qué se intentó (para el diagnóstico).
+     */
+    suspend fun deleteFile(f: VideoFile): String {
+        val status = try {
+            cmd(4003, str = f.fpath).status
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        if (status == 0) return "cmd 4003 OK"
+        return try {
+            probe(f.urlPath + "?del=1", maxBytes = 4_000).let { "4003 status=$status → del=1 HTTP ${it.code}" }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "4003 status=$status → del=1 error: ${friendlyError(e)}"
+        }
+    }
+
     /** Miniatura alternativa: un fotograma sacado del propio video (requiere Range). */
     suspend fun extractFrame(f: VideoFile): ByteArray? = gate.withLock {
         withContext(Dispatchers.IO) { extractFrameJpeg(conn.client, f) }

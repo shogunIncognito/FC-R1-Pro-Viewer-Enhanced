@@ -1,15 +1,26 @@
 package com.r1proviewer.app
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.os.Build
+import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
 import com.r1proviewer.app.net.ConnState
 import com.r1proviewer.app.net.DeviceConnection
 import com.r1proviewer.app.net.NovatekApi
 import com.r1proviewer.app.net.VideoFile
 import com.r1proviewer.app.net.friendlyError
+import com.r1proviewer.app.ui.formatSize
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,8 +36,20 @@ data class ListUi(
     val files: List<VideoFile>? = null,
     val loading: Boolean = false,
     val error: String? = null,
+    /** Texto de operación en curso (p. ej. "Borrando 2 de 5…"). */
+    val busy: String? = null,
+    /** Espacio libre en la memoria del intercomunicador (cmd 3017). */
+    val freeBytes: Long? = null,
 )
 
+sealed interface ClipState {
+    data object Idle : ClipState
+    data class Exporting(val progress: Int) : ClipState
+    data class Done(val file: File) : ClipState
+    data class Failed(val message: String) : ClipState
+}
+
+@OptIn(UnstableApi::class)
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val conn = DeviceConnection(app, viewModelScope)
     val api = NovatekApi(conn)
@@ -92,6 +115,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reconnect() = conn.reconnect()
 
+    fun toast(msg: String) = Toast.makeText(getApplication(), msg, Toast.LENGTH_LONG).show()
+
     fun refresh() {
         if (_list.value.loading) return
         _list.update { it.copy(loading = true, error = null) }
@@ -99,12 +124,121 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val files = api.listFiles()
-                _list.value = ListUi(files = files)
+                _list.update { it.copy(files = files, loading = false, error = null) }
+                _selected.update { sel -> sel.intersect(files.map { it.fpath }.toSet()) }
+                refreshFreeSpace()
             } catch (e: Exception) {
                 _list.update { it.copy(loading = false, error = friendlyError(e)) }
             }
         }
     }
+
+    private suspend fun refreshFreeSpace() {
+        val free = try {
+            api.cmd(3017).value?.toLongOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        _list.update { it.copy(freeBytes = free) }
+    }
+
+    // ------------------------------------------------------------------ Selección y borrado
+
+    private val _selected = MutableStateFlow<Set<String>>(emptySet())
+    /** fpath de los videos seleccionados (modo selección múltiple). */
+    val selected: StateFlow<Set<String>> = _selected.asStateFlow()
+
+    fun toggleSelected(f: VideoFile) = _selected.update { if (f.fpath in it) it - f.fpath else it + f.fpath }
+    fun setSelected(files: Collection<VideoFile>, on: Boolean) =
+        _selected.update { if (on) it + files.map { f -> f.fpath } else it - files.map { f -> f.fpath }.toSet() }
+    fun clearSelection() { _selected.value = emptySet() }
+
+    private var lastDeleteLog: String? = null
+
+    /**
+     * Borra los videos de uno en uno y luego vuelve a pedir la lista para CONFIRMAR qué se borró
+     * de verdad. [onFinished] recibe los fpath borrados.
+     */
+    fun deleteFiles(targets: List<VideoFile>, onFinished: (Set<String>) -> Unit = {}) {
+        if (targets.isEmpty() || _list.value.busy != null) return onFinished(emptySet())
+        viewModelScope.launch {
+            val log = mutableListOf<String>()
+            targets.forEachIndexed { i, f ->
+                _list.update { it.copy(busy = "Borrando ${i + 1} de ${targets.size}…") }
+                log += "${f.name}: ${api.deleteFile(f)}"
+            }
+            lastDeleteLog = log.joinToString("\n")
+            val remaining = try {
+                api.listFiles()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (remaining == null) {
+                _list.update { it.copy(busy = null) }
+                toast("No se pudo confirmar el borrado. Pulsa refrescar.")
+                onFinished(emptySet())
+                return@launch
+            }
+            val still = remaining.map { it.fpath }.toSet()
+            val deleted = targets.filter { it.fpath !in still }
+            val failed = targets.size - deleted.size
+            _list.update { it.copy(files = remaining, busy = null) }
+            _selected.update { it - deleted.map { f -> f.fpath }.toSet() }
+            refreshFreeSpace()
+            toast(
+                if (failed == 0) "Se borraron ${deleted.size} video(s) · ${formatSize(deleted.sumOf { it.size })} liberados"
+                else "Se borraron ${deleted.size}; NO se pudieron borrar $failed (¿protegidos?)",
+            )
+            onFinished(deleted.map { it.fpath }.toSet())
+        }
+    }
+
+    // ------------------------------------------------------------------ Fotos y clips para compartir
+
+    val shareDir: File = File(app.cacheDir, "share").apply {
+        mkdirs()
+        // Limpia lo compartido hace más de 1 día.
+        listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }?.forEach { it.delete() }
+    }
+
+    suspend fun saveFrame(bmp: Bitmap, name: String): File = withContext(Dispatchers.IO) {
+        File(shareDir, name).also { out -> out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) } }
+    }
+
+    private val clipExporter = ClipExporter(app)
+    private val _clip = MutableStateFlow<ClipState>(ClipState.Idle)
+    val clip: StateFlow<ClipState> = _clip.asStateFlow()
+
+    fun exportClip(f: VideoFile, startMs: Long, endMs: Long, name: String) {
+        if (_clip.value is ClipState.Exporting) return
+        _clip.value = ClipState.Exporting(0)
+        val out = File(shareDir, name)
+        val t = clipExporter.start(
+            f, startMs, endMs, out,
+            onDone = { _clip.value = ClipState.Done(it) },
+            onError = { _clip.value = ClipState.Failed(it) },
+        )
+        viewModelScope.launch {
+            val holder = ProgressHolder()
+            while (_clip.value is ClipState.Exporting) {
+                delay(400)
+                if (_clip.value is ClipState.Exporting &&
+                    t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE
+                ) _clip.value = ClipState.Exporting(holder.progress)
+            }
+        }
+    }
+
+    fun cancelClip() {
+        clipExporter.cancel()
+        _clip.value = ClipState.Idle
+    }
+
+    fun dismissClip() { _clip.value = ClipState.Idle }
 
     fun setForeground(fg: Boolean) {
         foreground = fg
@@ -159,14 +293,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         out("Estado: ${conn.state.value}")
 
         // 1) Comandos de solo lectura
+        // (3002 y 3014 ya se recogieron en el diagnóstico anterior; se omiten para acortar.)
         val cmds = listOf(
             3016 to "heartbeat",
             3012 to "versión firmware",
-            3002 to "lista de comandos soportados",
-            3014 to "ajustes actuales",
             3017 to "espacio libre",
             3019 to "batería",
-            3024 to "estado tarjeta",
         )
         for ((c, label) in cmds) {
             out("\n== cmd $c ($label) ==")
@@ -186,9 +318,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val r = api.probe(dir, maxBytes = 200_000)
                 val links = Regex("href=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
                     .findAll(r.text()).map { it.groupValues[1] }.distinct().toList()
-                out("HTTP ${r.code}, ${links.size} enlaces")
-                links.take(40).forEach { out("  $it") }
-                if (links.size > 40) out("  … (${links.size - 40} más)")
+                out("HTTP ${r.code}, ${links.size} enlaces (muestra):")
+                links.take(4).forEach { out("  $it") }
             } catch (e: Exception) {
                 out("ERROR: ${friendlyError(e)}")
             }
@@ -266,6 +397,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             out("ERROR: ${e.javaClass.simpleName}: ${e.message}")
         }
         out("Último error de miniaturas en la lista: ${thumbs.lastError ?: "ninguno"}")
+        out("\n== Último borrado ==\n${lastDeleteLog ?: "(ninguno en esta sesión)"}")
     }
 
     override fun onCleared() {

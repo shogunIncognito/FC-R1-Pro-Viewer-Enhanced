@@ -21,7 +21,8 @@ import com.r1proviewer.app.ui.PlayerScreen
 
 private sealed interface Screen {
     data object Videos : Screen
-    data class Play(val file: VideoFile) : Screen
+    /** [files] en orden cronológico para poder ir al trozo anterior/siguiente. */
+    data class Play(val files: List<VideoFile>, val start: Int) : Screen
     data object Diag : Screen
     data object About : Screen
 }
@@ -38,11 +39,14 @@ class MainActivity : ComponentActivity() {
                 when (val s = screen) {
                     Screen.Videos -> ListScreen(
                         vm,
-                        onOpen = { screen = Screen.Play(it) },
+                        onOpen = { f ->
+                            val all = (vm.list.value.files ?: listOf(f)).sortedBy { it.sortTime }
+                            screen = Screen.Play(all, all.indexOfFirst { it.fpath == f.fpath }.coerceAtLeast(0))
+                        },
                         onDiagnostics = { screen = Screen.Diag },
                         onAbout = { screen = Screen.About },
                     )
-                    is Screen.Play -> PlayerScreen(s.file, vm) { screen = Screen.Videos }
+                    is Screen.Play -> PlayerScreen(s.files, s.start, vm) { screen = Screen.Videos }
                     Screen.Diag -> DiagnosticsScreen(vm) { screen = Screen.Videos }
                     Screen.About -> AboutScreen(vm) { screen = Screen.Videos }
                 }
