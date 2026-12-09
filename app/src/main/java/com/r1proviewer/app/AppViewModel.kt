@@ -533,13 +533,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         out("3012 ${short(3012)} | 3017 ${short(3017)} | 3019 ${short(3019)} | 3024 ${short(3024)}")
 
         // Menú del firmware: es lo que necesito para los ajustes.
-        out("\n== 3031 menú ==")
+        out("\n== 3031&str=all (menú) ==")
         try {
             val (menu, raw) = api.menu()
-            if (menu.isEmpty()) out("Sin ítems reconocidos. Crudo:\n" + raw.take(1500))
-            menu.forEach { m -> out("${m.cmd} ${m.name}: " + m.options.joinToString(" ") { "${it.index}=${it.id}" }) }
+            out("Reconocidos: ${menu.size} ajustes")
+            menu.forEach { m -> out("${m.cmd} ${m.name}: " + m.options.joinToString(" ") { "${it.index}=${it.id}" }.take(160)) }
+            // Crudo compacto para poder ajustar el lector si el formato es otro.
+            if (menu.isEmpty()) out(raw.replace(Regex("\\s+"), " ").take(1800))
+            else out("Crudo (inicio): " + raw.replace(Regex("\\s+"), " ").take(500))
         } catch (e: Exception) {
             out("ERROR: ${friendlyError(e)}")
+        }
+        out("\n== Carpeta de protegidos ==")
+        for (dir in listOf("/Novatek/Movie/RO/", "/Novatek/RO/")) {
+            try {
+                val r = api.probe(dir, maxBytes = 60_000)
+                val links = Regex("href=\"([^\"]+)\"", RegexOption.IGNORE_CASE).findAll(r.text())
+                    .map { it.groupValues[1] }.filter { it.endsWith(".MP4", true) }.toList()
+                out("$dir → HTTP ${r.code}, ${links.size} videos" + (links.firstOrNull()?.let { " (ej. $it)" } ?: ""))
+            } catch (e: Exception) {
+                out("$dir → ERROR: ${friendlyError(e)}")
+            }
         }
         out("\n== 3030 ==")
         try {

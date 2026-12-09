@@ -54,6 +54,7 @@ import kotlinx.coroutines.launch
  * se prueban en orden y se recuerda en el registro la que funcione.
  */
 private val RTSP_CANDIDATES = listOf(
+    "rtsp://$DEVICE_HOST/hello.mov", // la que aparece en el APK de RoadCam
     "rtsp://$DEVICE_HOST/xxx.mov",
     "rtsp://$DEVICE_HOST/xxxx.mov",
     "rtsp://$DEVICE_HOST/live",

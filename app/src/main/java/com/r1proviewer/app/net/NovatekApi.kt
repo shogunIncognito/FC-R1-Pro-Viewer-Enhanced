@@ -117,7 +117,8 @@ class NovatekApi(private val conn: DeviceConnection) {
 
     /** Menú del firmware con las opciones de cada ajuste (cmd 3031). Vacío si no lo soporta. */
     suspend fun menu(): Pair<List<MenuItem>, String> {
-        val raw = getText("/?custom=1&cmd=3031")
+        // RoadCam lo pide con "&str=all" (sin eso el equipo responde -21).
+        val raw = getText("/?custom=1&cmd=3031&str=all")
         return parseMenu(raw) to raw
     }
 

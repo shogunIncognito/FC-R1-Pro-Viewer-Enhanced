@@ -43,7 +43,7 @@ pero la licencia es "todos los derechos reservados" y la llave de firma sigue si
 
 | Función | Estado |
 |---|---|
-| Conexión al Wi-Fi sin internet (manual o automática con la clave leída del equipo, cmd 3029) | ✅ |
+| Conexión al Wi-Fi del intercomunicador sin internet (manual; la conexión automática se retiró) | ✅ |
 | Lista por día y por viaje (trozos seguidos agrupados), calendario con los días grabados | ✅ |
 | Miniaturas (fotograma del video vía Range; el firmware no soporta 4001) | ✅ |
 | Reproductor: streaming, pantalla completa, ⏮/⏭, doble toque ±10 s, zoom, cuadro a cuadro, velocidad | ✅ |

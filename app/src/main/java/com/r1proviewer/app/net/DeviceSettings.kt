@@ -13,6 +13,8 @@ data class SettingDef(
     val fallback: List<MenuOption>?,
     /** true = los nombres de [fallback] son una deducción, no confirmada por el equipo. */
     val guess: Boolean = false,
+    /** false = solo se puede cambiar si el equipo describe sus opciones (cmd 3031&str=all). */
+    val editableWithoutMenu: Boolean = true,
 )
 
 private fun opts(vararg labels: String) = labels.mapIndexed { i, s -> MenuOption(i, s) }
@@ -24,10 +26,11 @@ private val OFF_ON = opts("Apagado", "Encendido")
  * el menú real, se usa ese.
  */
 val KNOWN_SETTINGS = listOf(
-    // Valor actual 4 y los archivos muestran trozos de 10 min → mapeo Novatek típico OFF/1/3/5/10.
+    // Valor actual 4 = trozos de 10 min. RoadCam ofrece 1/2/3/5/10/20/30 min, así que el orden real
+    // no se conoce: solo se permite cambiarlo cuando el equipo entregue su menú (3031&str=all).
     SettingDef(
         2003, "Duración de los trozos", "Grabación cíclica: cada cuánto se corta el video en archivos.",
-        opts("Apagado", "1 min", "3 min", "5 min", "10 min"), guess = true,
+        null, guess = true, editableWithoutMenu = false,
     ),
     // Las opciones reales vienen de cmd 3030 (lista de resoluciones del equipo).
     SettingDef(2002, "Resolución de video", "Calidad de grabación. Más resolución = archivos más pesados.", null),
@@ -48,15 +51,11 @@ val KNOWN_SETTINGS = listOf(
             "es su significado más probable. Recomendado: encendido.",
         OFF_ON, guess = true,
     ),
-    SettingDef(
-        3007, "Apagado automático",
-        "Apaga el equipo tras un tiempo sin uso. Recomendado: apagado, para que no se apague en un viaje.",
-        opts("Apagado", "1 min", "2 min", "3 min", "5 min", "10 min"), guess = true,
-    ),
+    // 3007 (apagado automático / POWEROFF) se oculta: RoadCam nunca lo usa y podría apagar el equipo.
 )
 
 /** Comandos que NUNCA se muestran como ajuste editable aunque 3031 los describa. */
-private val NEVER_EDITABLE = setOf(1001, 2001, 2015, 2016, 2017, 2018, 2019, 3003, 3004, 3010, 3011, 3013, 3018, 3033)
+private val NEVER_EDITABLE = setOf(3007, 3021, 1001, 2001, 2015, 2016, 2017, 2018, 2019, 3003, 3004, 3010, 3011, 3013, 3018, 3033)
 
 fun isEditableCmd(cmd: Int) = cmd !in NEVER_EDITABLE
 

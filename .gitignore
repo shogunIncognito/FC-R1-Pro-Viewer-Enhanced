@@ -11,3 +11,6 @@ local.properties
 *.jks
 keystore.properties
 keystore.base64.txt
+
+# Notas locales de contexto para Claude (no se suben)
+CONTEXTO_CLAUDE.md

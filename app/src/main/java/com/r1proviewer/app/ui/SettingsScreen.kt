@@ -60,6 +60,7 @@ private data class SettingRow(
     val help: String,
     val options: List<MenuOption>?,
     val fromFirmware: Boolean,
+    val editable: Boolean = true,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,7 +83,9 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             var help = d.help
             if (fw == null && d.guess) help += " (Nombres deducidos, no confirmados por el equipo.)"
             if (d.cmd == 2003 && chunkMin != null) help += "\nSegún tus videos, hoy graba trozos de $chunkMin min."
-            SettingRow(d.cmd, d.title, help, fw ?: d.fallback, fw != null)
+            val editable = fw != null || d.editableWithoutMenu
+            if (!editable) help += "\nPor seguridad no se puede cambiar hasta que el equipo informe sus opciones."
+            SettingRow(d.cmd, d.title, help, fw ?: d.fallback, fw != null, editable)
         }
         // Otros ajustes que el firmware describe y que no conocemos (solo si son seguros).
         val extra = ui.menu.filter { m ->
@@ -117,11 +120,12 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             rows.forEach { r ->
                 val current = ui.values[r.cmd]
                 val label = current?.let { v ->
-                    r.options?.firstOrNull { it.index == v }?.let { prettyOption(it.id) } ?: "Valor $v"
+                    r.options?.firstOrNull { it.index == v }?.let { prettyOption(it.id) }
+                        ?: if (r.cmd == 2003 && chunkMin != null) "$chunkMin min (según tus videos)" else "Valor $v"
                 } ?: "—"
                 Column(
                     Modifier.fillMaxWidth()
-                        .clickable(enabled = current != null && ui.busy == null) { editing = r }
+                        .clickable(enabled = current != null && ui.busy == null && r.editable) { editing = r }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(r.title, style = MaterialTheme.typography.titleMedium)
