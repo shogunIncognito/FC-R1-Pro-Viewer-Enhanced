@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -77,6 +78,8 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
     var failed by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var sentLiveStart by remember { mutableStateOf(false) }
+    // Direcciones a probar: primero la que informe el propio equipo (cmd 2019), luego las típicas.
+    val urls = remember { RTSP_CANDIDATES.toMutableStateList() }
     BackHandler(onBack = onBack)
 
     val player = remember {
@@ -87,9 +90,9 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 
     fun tryUrl(i: Int) {
-        val url = RTSP_CANDIDATES[i % RTSP_CANDIDATES.size]
+        val url = urls[i % urls.size]
         // 1ª ronda por UDP (lo que usa RoadCam); 2ª ronda forzando TCP.
-        val tcp = i >= RTSP_CANDIDATES.size
+        val tcp = i >= urls.size
         status = "Probando $url${if (tcp) " (TCP)" else ""}…"
         val source = RtspMediaSource.Factory()
             .setTimeoutMs(8_000)
@@ -106,7 +109,7 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying && !playing) {
                     playing = true
-                    AppLog.info("Vista en vivo OK: ${RTSP_CANDIDATES[attempt % RTSP_CANDIDATES.size]} (2015=${sentLiveStart})")
+                    AppLog.info("Vista en vivo OK: ${urls[attempt % urls.size]} (2015=${sentLiveStart})")
                 }
             }
 
@@ -115,21 +118,22 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
                 var cause: Throwable? = error.cause
                 val causes = buildList { while (cause != null && size < 3) { add("${cause!!.javaClass.simpleName}: ${cause!!.message}"); cause = cause!!.cause } }
                 AppLog.error(
-                    "En vivo ${RTSP_CANDIDATES[attempt % RTSP_CANDIDATES.size]}${if (attempt >= RTSP_CANDIDATES.size) " TCP" else ""}: " +
+                    "En vivo ${urls[attempt % urls.size]}${if (attempt >= urls.size) " TCP" else ""}: " +
                         "${error.errorCodeName} · ${causes.joinToString(" ← ")}",
                 )
                 val next = attempt + 1
                 when {
-                    next < RTSP_CANDIDATES.size -> { attempt = next; tryUrl(next) }
-                    next == RTSP_CANDIDATES.size && !sentLiveStart -> scope.launch {
-                        // 2ª ronda: pedir al equipo que arranque la vista previa.
+                    next < urls.size -> { attempt = next; tryUrl(next) }
+                    next == urls.size && !sentLiveStart -> scope.launch {
+                        // 2ª ronda: modo video (3001=1, lo usa RoadCam) y arrancar la vista previa (2015=1).
                         status = "Activando la vista previa del equipo…"
-                        runCatching { vm.api.cmd(2015, par = 1) }
+                        runCatching { AppLog.info("3001 par=1 → " + vm.api.cmd(3001, par = 1).status) }
+                        runCatching { AppLog.info("2015 par=1 → " + vm.api.cmd(2015, par = 1).status) }
                         sentLiveStart = true
                         attempt = next
                         tryUrl(next)
                     }
-                    next < RTSP_CANDIDATES.size * 2 -> { attempt = next; tryUrl(next) }
+                    next < urls.size * 2 -> { attempt = next; tryUrl(next) }
                     else -> {
                         failed = true
                         status = "No se encontró la transmisión en vivo. Ejecuta el Diagnóstico y pásame el registro."
@@ -145,7 +149,15 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
             if (sentLiveStart) vm.sendInBackground(2015, 0)
         }
     }
-    LaunchedEffect(Unit) { tryUrl(0) }
+    LaunchedEffect(Unit) {
+        // cmd 2019 (Novatek GET_LIVEVIEW_FMT) devuelve el enlace exacto de la vista en vivo.
+        status = "Preguntando al equipo su dirección de vista en vivo…"
+        val raw = runCatching { vm.api.cmd(2019).raw }.getOrNull().orEmpty()
+        val links = Regex("rtsp://[^<\\s\"]+").findAll(raw).map { it.value }.toList()
+        AppLog.info("2019 → " + raw.replace(Regex("\\s+"), " ").take(300))
+        links.reversed().forEach { l -> urls.remove(l); urls.add(0, l) }
+        tryUrl(0)
+    }
 
     Scaffold(
         topBar = {

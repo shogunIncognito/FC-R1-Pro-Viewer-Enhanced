@@ -230,6 +230,15 @@ fun ListScreen(
             if (ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             UpdatePanel(vm, showUpToDate = false)
             ConnectionNotice(conn, hasSavedList = ui.files != null, onReconnect = vm::reconnect)
+            val battery by vm.battery.collectAsStateWithLifecycle()
+            if (conn is ConnState.Ready && vm.isLowBattery(battery)) {
+                NoticeCard(
+                    R.drawable.ic_battery_std,
+                    "Batería del intercomunicador: ${com.r1proviewer.app.net.batteryLabel(battery)}",
+                    "Cárgalo pronto: si se apaga, deja de grabar.",
+                    isError = battery == "3" || battery == "4",
+                )
+            }
             DownloadsBanner(dlStatus, ui.files.orEmpty())
             ui.busy?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall) }
             ui.error?.let { msg ->

@@ -65,7 +65,7 @@ data class SettingsUi(
 sealed interface ClipState {
     data object Idle : ClipState
     data class Exporting(val progress: Int) : ClipState
-    data class Done(val file: File) : ClipState
+    data class Done(val file: File, val savedToGallery: Boolean = false) : ClipState
     data class Failed(val message: String) : ClipState
 }
 
@@ -158,6 +158,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Downloads.init(app)
         loadSavedCatalog()
         checkForUpdate(silent = true)
+        viewModelScope.launch {
+            while (true) {
+                delay(120_000)
+                if (foreground && conn.state.value is ConnState.Ready) refreshBattery()
+            }
+        }
         conn.start()
         // Conectado → se (re)carga la lista. Desconectado → se sigue mostrando la última, marcada "sin conexión".
         viewModelScope.launch {
@@ -182,6 +188,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _list.update { it.copy(files = files, loading = false, error = null, offlineSince = null) }
                 _selected.update { sel -> sel.intersect(files.map { it.fpath }.toSet()) }
                 refreshFreeSpace()
+                refreshBattery()
                 saveCatalog()
                 startWishedDownloads(files)
             } catch (e: Exception) {
@@ -199,6 +206,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
         _list.update { it.copy(freeBytes = free) }
+    }
+
+    // ------------------------------------------------------------------ Batería del intercomunicador
+
+    private val _battery = MutableStateFlow<String?>(null)
+    /** Nivel de batería (cmd 3019: 0 llena … 3 casi vacía, 4 agotada, 5 cargando). */
+    val battery: StateFlow<String?> = _battery.asStateFlow()
+    private var lowWarned = false
+
+    /** Nivel bajo = 2 (baja), 3 (casi vacía) o 4 (agotada). 5 = cargando, no es bajo. */
+    fun isLowBattery(v: String?) = v == "2" || v == "3" || v == "4"
+
+    private suspend fun refreshBattery() {
+        val v = quiet { api.cmd(3019).value } ?: return
+        _battery.value = v
+        if (isLowBattery(v)) {
+            if (!lowWarned) {
+                lowWarned = true
+                toast("Batería del intercomunicador: ${com.r1proviewer.app.net.batteryLabel(v)}. Cárgalo pronto.")
+                AppLog.info("Aviso de batería baja: nivel $v")
+            }
+        } else lowWarned = false
     }
 
     // ------------------------------------------------------------------ Catálogo sin conexión
@@ -494,7 +523,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         AppLog.info("Clip $name · ${quality.name} · " + segments.joinToString { "${it.file.name}[${it.startMs}-${it.endMs}]" })
         val t = clipExporter.start(
             segments, quality, out,
-            onDone = { _clip.value = ClipState.Done(it) },
+            onDone = { file ->
+                // Si sacaste el clip es para guardarlo: va directo a la galería.
+                viewModelScope.launch {
+                    val ok = saveToGallery(getApplication(), file, "video/mp4")
+                    AppLog.info("Clip listo ${file.name} · galería=$ok")
+                    _clip.value = ClipState.Done(file, ok)
+                }
+            },
             onError = { _clip.value = ClipState.Failed(it); AppLog.error("Clip $name: $it") },
         )
         viewModelScope.launch {
@@ -586,6 +622,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             out("ERROR: ${friendlyError(e)}")
         }
+        out("\n== 2019 (vista en vivo) ==")
+        out(quiet { api.probe("/?custom=1&cmd=2019", maxBytes = 2000).text().replace(Regex("\\s+"), " ").take(400) } ?: "ERROR")
         out("\n== Carpeta de protegidos ==")
         for (dir in listOf("/Novatek/Movie/RO/", "/Novatek/RO/")) {
             try {

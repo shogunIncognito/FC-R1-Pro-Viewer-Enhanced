@@ -46,18 +46,34 @@ val KNOWN_SETTINGS = listOf(
         OFF_ON,
     ),
     SettingDef(
-        2012, "Grabación automática",
-        "Empezar a grabar sola al encender la cámara. El equipo no informa el nombre exacto de este ajuste; " +
-            "es su significado más probable. Recomendado: encendido.",
-        OFF_ON, guess = true,
+        2012, "Grabar al desconectar la app",
+        "WIFI_AUTO_RECORDING: la cámara vuelve a grabar sola cuando el teléfono se desconecta de su Wi-Fi. " +
+            "Recomendado: encendido, para no olvidar reanudar la grabación.",
+        OFF_ON,
     ),
-    // 3007 (apagado automático / POWEROFF) se oculta: RoadCam nunca lo usa y podría apagar el equipo.
+    SettingDef(
+        3007, "Apagado automático",
+        "Apaga el equipo tras un tiempo sin uso, para ahorrar batería. \"Nunca\" = siempre encendido " +
+            "(lo recomendado mientras viajas).",
+        null, editableWithoutMenu = false,
+    ),
+    SettingDef(3008, "Idioma del equipo", "Idioma de los avisos del intercomunicador.", null, editableWithoutMenu = false),
+    SettingDef(1002, "Tamaño de foto", "Resolución de las fotos que toma la cámara.", null, editableWithoutMenu = false),
+
 )
 
 /** Comandos que NUNCA se muestran como ajuste editable aunque 3031 los describa. */
-private val NEVER_EDITABLE = setOf(3007, 3021, 1001, 2001, 2015, 2016, 2017, 2018, 2019, 3003, 3004, 3010, 3011, 3013, 3018, 3033)
+private val NEVER_EDITABLE = setOf(3009, 3021, 1001, 2001, 2015, 2016, 2017, 2018, 2019, 3003, 3004, 3010, 3011, 3013, 3018, 3033)
 
 fun isEditableCmd(cmd: Int) = cmd !in NEVER_EDITABLE
+
+/** Texto de una opción según el ajuste (casos especiales del R1 Pro). */
+fun optionLabel(cmd: Int, o: MenuOption): String = when {
+    cmd == 3007 && o.id.equals("ON", ignoreCase = true) -> "Nunca (siempre encendido)"
+    cmd == 3008 && o.id.equals("EN", ignoreCase = true) -> "Inglés"
+    cmd == 3008 && o.id.equals("ES", ignoreCase = true) -> "Español"
+    else -> prettyOption(o.id)
+}
 
 /** Nombre interno del firmware → texto legible ("CYCLIC_REC_3MIN" → "3 min"; "1080P" → "1080P"). */
 fun prettyOption(id: String): String {

@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import kotlinx.coroutines.launch
 import com.r1proviewer.app.net.KNOWN_SETTINGS
 import com.r1proviewer.app.net.batteryLabel
+import com.r1proviewer.app.net.optionLabel
 import com.r1proviewer.app.net.MenuOption
 import com.r1proviewer.app.net.isEditableCmd
 import com.r1proviewer.app.net.prettyOption
@@ -120,7 +121,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             rows.forEach { r ->
                 val current = ui.values[r.cmd]
                 val label = current?.let { v ->
-                    r.options?.firstOrNull { it.index == v }?.let { prettyOption(it.id) }
+                    r.options?.firstOrNull { it.index == v }?.let { optionLabel(r.cmd, it) }
                         ?: if (r.cmd == 2003 && chunkMin != null) "$chunkMin min (según tus videos)" else "Valor $v"
                 } ?: "—"
                 Column(
@@ -184,7 +185,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(selected = choice == o.index, onClick = { choice = o.index })
-                            Text(prettyOption(o.id) + if (o.index == current) "  (actual)" else "")
+                            Text(optionLabel(r.cmd, o) + if (o.index == current) "  (actual)" else "")
                         }
                     }
                 }
@@ -195,7 +196,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     onClick = {
                         val c = choice!!
                         editing = null
-                        vm.applySetting(r.cmd, c, "${r.title}: ${prettyOption(options.first { it.index == c }.id)}")
+                        vm.applySetting(r.cmd, c, "${r.title}: ${optionLabel(r.cmd, options.first { it.index == c })}")
                     },
                 ) { Text("Aplicar") }
             },

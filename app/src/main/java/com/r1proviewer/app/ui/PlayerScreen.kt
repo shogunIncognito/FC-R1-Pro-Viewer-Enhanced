@@ -202,6 +202,8 @@ fun PlayerScreen(
     }
 
     var favDialog by remember { mutableStateOf(false) }
+    /** Archivo y posición congelados al tocar la estrella. */
+    var favAt by remember { mutableStateOf<Pair<VideoFile, Long>?>(null) }
     val favorites by vm.favorites.collectAsStateWithLifecycle()
 
     /** Salta a un tiempo global del viaje actual (cambia de trozo si hace falta). */
@@ -262,9 +264,17 @@ fun PlayerScreen(
     // Posición (para la tira/línea de tiempo) y bucle del tramo en modo clip.
     // rememberUpdatedState: el bucle y los gestos de la vista siempre usan el viaje/trozo ACTUAL.
     val clipLoopTick = rememberUpdatedState {
-        if (clipMode && player.isPlaying && globalPos >= clipEnd) {
-            player.pause()
-            seekGlobal(clipStart)
+        if (clipMode && player.isPlaying) {
+            // Se calcula con el trozo y la posición que el reproductor tiene AHORA (no con el estado
+            // de la pantalla, que al pasar de un trozo al siguiente todavía tiene la posición anterior).
+            val t = trip
+            val nowFile = playlist.getOrNull(player.currentMediaItemIndex)
+            val ci = t?.files?.indexOfFirst { it.fpath == nowFile?.fpath } ?: -1
+            val g = if (t != null && ci >= 0) t.globalMs(ci, player.currentPosition) else player.currentPosition
+            if (g >= clipEnd) {
+                player.pause()
+                seekGlobal(clipStart)
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -367,15 +377,18 @@ fun PlayerScreen(
 
     /** Guarda el momento actual como favorito (con miniatura) y, si se pidió, una copia en el teléfono. */
     fun saveFavorite(note: String, copy: Int) {
-        val f = current ?: return
-        val pos = player.currentPosition
+        val (f, pos) = favAt ?: return
         val tv = playerView?.videoSurfaceView as? TextureView
         val vs = player.videoSize
         val thumb = if (tv != null && tv.isAvailable && vs.width > 0) tv.getBitmap(320, 320 * vs.height / vs.width) else null
         scope.launch {
             vm.addFavorite(f, pos, note, thumb)
             when (copy) {
-                1 -> { clipAround(globalPos); vm.toast("Favorito guardado. Ajusta el tramo y toca Crear clip para guardar la copia.") }
+                1 -> {
+                    val g = trip?.let { t -> t.files.indexOfFirst { it.fpath == f.fpath }.takeIf { it >= 0 }?.let { t.globalMs(it, pos) } } ?: pos
+                    clipAround(g)
+                    vm.toast("Favorito guardado. Ajusta el tramo y toca Crear clip para guardar la copia.")
+                }
                 2 -> { startDownload(listOf(f)); vm.toast("Favorito guardado. Descargando el trozo completo al teléfono.") }
                 else -> vm.toast("Favorito guardado")
             }
@@ -456,7 +469,12 @@ fun PlayerScreen(
         val f = current
         val dl = f?.let { dlStatus[it.fpath] }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ActionTile(R.drawable.ic_star_border, "Favorito", { favDialog = true }, tint = Amber)
+            ActionTile(R.drawable.ic_star_border, "Favorito", {
+                // El momento queda fijo al tocar: se pausa para que no siga avanzando mientras escribes.
+                player.pause()
+                favAt = current?.let { it to player.currentPosition }
+                favDialog = true
+            }, tint = Amber)
             ActionTile(R.drawable.ic_photo_camera, "Foto", ::captureFrame)
             ActionTile(R.drawable.ic_content_cut, "Clip", ::startClipMode)
             val isDown = f != null && f.name in downloaded
@@ -719,7 +737,7 @@ fun PlayerScreen(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        current?.start?.plusNanos(player.currentPosition * 1_000_000)?.format(TITLE_FMT) ?: "",
+                        favAt?.let { (f, p) -> f.start?.plusNanos(p * 1_000_000)?.format(TITLE_FMT) } ?: "",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     androidx.compose.material3.OutlinedTextField(
@@ -843,24 +861,30 @@ fun PlayerScreen(
             },
             confirmButton = { TextButton(onClick = vm::cancelClip) { Text("Cancelar") } },
         )
-        is ClipState.Done -> AlertDialog(
-            onDismissRequest = vm::dismissClip,
-            title = { Text("Clip listo") },
-            text = { Text("${s.file.name}\n${formatSize(s.file.length())}") },
-            confirmButton = {
-                Button(onClick = { shareFile(context, s.file, "video/mp4") }) { Text("Compartir") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        scope.launch {
-                            vm.toast(if (saveToGallery(context, s.file, "video/mp4")) "Guardado en Galería › Movies/R1ProViewer" else "No se pudo guardar")
+        is ClipState.Done -> {
+            // Sin pregunta: el clip ya quedó guardado en la galería. Aviso discreto que se va solo.
+            LaunchedEffect(s.file) { delay(10_000); vm.dismissClip() }
+            Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(16.dp),
+                    shadowElevation = 6.dp,
+                ) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AppIcon(R.drawable.ic_check_circle, null, Modifier.size(20.dp), tint = OkGreen)
+                        Column(Modifier.padding(horizontal = 10.dp).weight(1f, fill = false)) {
+                            Text(
+                                if (s.savedToGallery) "Clip guardado en la galería" else "Clip listo (no se pudo guardar en la galería)",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text("${formatSize(s.file.length())} · Movies/R1ProViewer", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }) { Text("Guardar") }
-                    TextButton(onClick = vm::dismissClip) { Text("Cerrar") }
+                        TextButton(onClick = { shareFile(context, s.file, "video/mp4") }) { Text("Compartir") }
+                        IconButton(onClick = vm::dismissClip) { AppIcon(R.drawable.ic_close, "Cerrar", Modifier.size(18.dp)) }
+                    }
                 }
-            },
-        )
+            }
+        }
         is ClipState.Failed -> AlertDialog(
             onDismissRequest = vm::dismissClip,
             title = { Text("No se pudo crear el clip") },
