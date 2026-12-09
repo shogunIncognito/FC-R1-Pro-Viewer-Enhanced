@@ -100,6 +100,19 @@ class StatsTest {
     }
 
     @Test
+    fun clipNames_coverFavoriteMoment() {
+        val (start, secs) = com.r1proviewer.app.net.parseClipName("R1_2026-12-04_18-20-08_120s.mp4")!!
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 4, 18, 20, 8), start)
+        assertEquals(120L, secs)
+        // Android puede renombrar duplicados: "… (1).mp4"
+        assertEquals(120L, com.r1proviewer.app.net.parseClipName("R1_2026-12-04_18-20-08_120s (1).mp4")?.second)
+        assertNull(com.r1proviewer.app.net.parseClipName("20261204182045_000412.MP4"))
+        val moment = java.time.LocalDateTime.of(2026, 12, 4, 18, 21, 8)
+        assertEquals(60_000L, com.r1proviewer.app.net.clipOffsetFor(moment, start, secs))
+        assertNull(com.r1proviewer.app.net.clipOffsetFor(moment.plusMinutes(5), start, secs))
+    }
+
+    @Test
     fun battery_levels() {
         assertEquals("Cargando", batteryLabel("5"))
         assertEquals("Casi vacía", batteryLabel("3"))

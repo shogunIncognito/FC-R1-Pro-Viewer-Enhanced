@@ -180,6 +180,7 @@ class MainActivity : ComponentActivity() {
                                     else vm.toast("No se encontró la copia en la galería del teléfono")
                                 }
                             },
+                            onPlayLocalMedia = { media, ms -> screen = Screen.LocalPlay(media, ms, back = Screen.Favorites) },
                             startDownload = startDownload,
                             bottomBar = bottomBar,
                         )

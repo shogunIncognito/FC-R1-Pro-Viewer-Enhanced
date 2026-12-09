@@ -53,6 +53,9 @@ import com.r1proviewer.app.download.Downloads
 import com.r1proviewer.app.net.ConnState
 import com.r1proviewer.app.net.Favorite
 import com.r1proviewer.app.net.VideoFile
+import com.r1proviewer.app.net.clipOffsetFor
+import com.r1proviewer.app.net.parseClipName
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
@@ -70,6 +73,7 @@ fun FavoritesScreen(
     vm: AppViewModel,
     onPlay: (Favorite, VideoFile, Boolean) -> Unit,
     onPlayLocal: (Favorite) -> Unit,
+    onPlayLocalMedia: (LocalMedia, Long) -> Unit,
     startDownload: (List<VideoFile>) -> Unit,
     bottomBar: @Composable () -> Unit,
 ) {
@@ -82,6 +86,19 @@ fun FavoritesScreen(
     val byName = remember(ui.files) { ui.files.orEmpty().associateBy { it.name } }
     var editing by remember { mutableStateOf<Favorite?>(null) }
     var removing by remember { mutableStateOf<Favorite?>(null) }
+
+    // Clips guardados en la galería (su nombre trae inicio y duración): sirven para ver un
+    // favorito SIN conexión aunque no se haya descargado el trozo completo.
+    val context = LocalContext.current
+    var localClips by remember { mutableStateOf<List<Pair<LocalMedia, Pair<java.time.LocalDateTime, Long>>>>(emptyList()) }
+    LaunchedEffect(favorites.size) {
+        localClips = queryLocalMedia(context).filter { it.isVideo }
+            .mapNotNull { m -> parseClipName(m.name)?.let { m to it } }
+    }
+    fun clipFor(fav: Favorite): Pair<LocalMedia, Long>? {
+        val moment = fav.moment ?: return null
+        return localClips.firstNotNullOfOrNull { (m, span) -> clipOffsetFor(moment, span.first, span.second)?.let { m to it } }
+    }
 
     Scaffold(
         topBar = {
@@ -111,21 +128,24 @@ fun FavoritesScreen(
             items(favorites, key = { it.id }) { fav ->
                 val file = byName[fav.fileName]
                 val isDown = fav.fileName in downloaded
+                val clip = clipFor(fav)
                 FavoriteCard(
                     fav = fav,
                     vm = vm,
                     status = when {
-                        isDown -> "Copia en el teléfono"
+                        isDown -> "Trozo completo en el teléfono"
+                        clip != null -> "Clip guardado en el teléfono"
                         fav.fpath in wish -> "Se descargará al conectar"
                         file != null && online -> "En el intercomunicador"
                         file != null -> "En el intercomunicador (sin conexión ahora)"
                         else -> "Ya no está en el intercomunicador"
                     },
-                    statusOk = isDown,
+                    statusOk = isDown || clip != null,
                     onView = {
                         when {
                             file != null && online -> onPlay(fav, file, false)
                             isDown -> onPlayLocal(fav)
+                            clip != null -> onPlayLocalMedia(clip.first, clip.second)
                             else -> vm.toast(if (file == null) "Este video ya no está en el intercomunicador" else "Conéctate al intercomunicador para verlo")
                         }
                     },

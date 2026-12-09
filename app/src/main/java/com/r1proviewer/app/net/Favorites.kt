@@ -42,6 +42,25 @@ fun decodeFavorites(text: String): List<Favorite> {
     }
 }
 
+private val CLIP_NAME = Regex("""^R1_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:_zoom)?_(\d+)s.*\.mp4$""", RegexOption.IGNORE_CASE)
+private val CLIP_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
+
+/**
+ * Nombre de un clip guardado por la app ("R1_2026-12-04_18-21-08_120s.mp4", Android puede añadir
+ * " (1)") → (hora real de inicio, duración en segundos). null si no es un clip de la app.
+ */
+fun parseClipName(name: String): Pair<LocalDateTime, Long>? {
+    val m = CLIP_NAME.find(name.trim()) ?: return null
+    val start = runCatching { LocalDateTime.parse(m.groupValues[1], CLIP_TIME) }.getOrNull() ?: return null
+    return start to (m.groupValues[2].toLongOrNull() ?: return null)
+}
+
+/** Si el clip (inicio, segundos) contiene el momento, devuelve la posición dentro del clip en ms. */
+fun clipOffsetFor(moment: LocalDateTime, clipStart: LocalDateTime, clipSecs: Long): Long? {
+    val off = java.time.Duration.between(clipStart, moment).toMillis()
+    return off.takeIf { it in 0..(clipSecs * 1000 + 999) }
+}
+
 /** Tramo de ±[marginMs] alrededor de un favorito, en tiempo GLOBAL del viaje que lo contiene. */
 fun Trip.windowAround(fileName: String, posMs: Long, marginMs: Long = 60_000): Pair<Long, Long>? {
     val idx = files.indexOfFirst { it.name == fileName }
