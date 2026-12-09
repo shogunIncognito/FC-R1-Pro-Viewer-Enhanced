@@ -239,6 +239,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (toGet.isNotEmpty()) download(toGet)
     }
 
+    // ------------------------------------------------------------------ Favoritos (momentos marcados)
+
+    private val favFile = File(app.filesDir, "favoritos.tsv")
+    private val favThumbDir = File(app.filesDir, "favoritos").apply { mkdirs() }
+    private val _favorites = MutableStateFlow(
+        runCatching { com.r1proviewer.app.net.decodeFavorites(favFile.readText()) }.getOrDefault(emptyList()),
+    )
+    /** Más recientes primero. */
+    val favorites: StateFlow<List<com.r1proviewer.app.net.Favorite>> = _favorites.asStateFlow()
+
+    /** Miniatura guardada al marcar el favorito (sirve sin conexión). */
+    fun favoriteThumb(id: String): File = File(favThumbDir, "$id.jpg")
+
+    private suspend fun saveFavorites() = withContext(Dispatchers.IO) {
+        runCatching { favFile.writeText(com.r1proviewer.app.net.encodeFavorites(_favorites.value)) }
+    }
+
+    suspend fun addFavorite(f: VideoFile, posMs: Long, note: String, thumb: Bitmap?) {
+        val fav = com.r1proviewer.app.net.Favorite(
+            id = System.currentTimeMillis().toString(36),
+            fileName = f.name, fpath = f.fpath, posMs = posMs,
+            createdAtMillis = System.currentTimeMillis(), note = note.trim(),
+        )
+        if (thumb != null) withContext(Dispatchers.IO) {
+            runCatching { favoriteThumb(fav.id).outputStream().use { thumb.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
+        }
+        _favorites.update { listOf(fav) + it }
+        saveFavorites()
+        AppLog.info("Favorito ${f.name} @ ${posMs / 1000}s")
+    }
+
+    fun updateFavoriteNote(id: String, note: String) {
+        _favorites.update { list -> list.map { if (it.id == id) it.copy(note = note.trim()) else it } }
+        viewModelScope.launch { saveFavorites() }
+    }
+
+    fun removeFavorite(id: String) {
+        _favorites.update { list -> list.filterNot { it.id == id } }
+        favoriteThumb(id).delete()
+        viewModelScope.launch { saveFavorites() }
+    }
+
     // ------------------------------------------------------------------ Almacenamiento
 
     /** (miniaturas guardadas, clips/fotos temporales) en bytes. */

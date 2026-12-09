@@ -36,6 +36,7 @@ import com.r1proviewer.app.ui.PlayerScreen
 import com.r1proviewer.app.ui.SettingsScreen
 import com.r1proviewer.app.ui.R1Theme
 import com.r1proviewer.app.ui.StatsScreen
+import com.r1proviewer.app.ui.FavoritesScreen
 import com.r1proviewer.app.ui.AppSettingsScreen
 import com.r1proviewer.app.ui.OnboardingScreen
 import com.r1proviewer.app.ui.findLocalVideo
@@ -62,12 +63,21 @@ import androidx.compose.animation.togetherWith
 private sealed interface Screen {
     data object Videos : Screen
     /** [files] en orden cronológico para poder ir al trozo anterior/siguiente. */
-    data class Play(val files: List<VideoFile>, val start: Int) : Screen
+    data class Play(
+        val files: List<VideoFile>,
+        val start: Int,
+        val startMs: Long = 0L,
+        /** Abrir con el editor de clip ya armado (±1 min), desde un favorito. */
+        val clipAround: Boolean = false,
+        /** Pantalla a la que vuelve. */
+        val back: Screen = Videos,
+    ) : Screen
     data object Diag : Screen
     data object About : Screen
     data object Settings : Screen
     data object Phone : Screen
-    data class LocalPlay(val media: LocalMedia) : Screen
+    data class LocalPlay(val media: LocalMedia, val startMs: Long = 0L, val back: Screen = Phone) : Screen
+    data object Favorites : Screen
     data object Live : Screen
     data object Stats : Screen
     data object AppSettings : Screen
@@ -130,6 +140,12 @@ class MainActivity : ComponentActivity() {
                             label = { Text("Intercomunicador") },
                         )
                         NavigationBarItem(
+                            selected = screen == Screen.Favorites,
+                            onClick = { screen = Screen.Favorites },
+                            icon = { AppIcon(R.drawable.ic_star, null) },
+                            label = { Text("Favoritos") },
+                        )
+                        NavigationBarItem(
                             selected = screen == Screen.Phone,
                             onClick = { screen = Screen.Phone },
                             icon = { AppIcon(R.drawable.ic_phone_android, null) },
@@ -147,7 +163,26 @@ class MainActivity : ComponentActivity() {
                 ) { s ->
                     when (s) {
                         Screen.Phone -> PhoneScreen(onPlay = { screen = Screen.LocalPlay(it) }, bottomBar = bottomBar)
-                        is Screen.LocalPlay -> LocalPlayerScreen(s.media) { screen = Screen.Phone }
+                        is Screen.LocalPlay -> LocalPlayerScreen(s.media, s.startMs) { screen = s.back }
+                        Screen.Favorites -> FavoritesScreen(
+                            vm,
+                            onPlay = { fav, file, clip ->
+                                val all = (vm.list.value.files ?: listOf(file)).sortedBy { it.sortTime }
+                                screen = Screen.Play(
+                                    all, all.indexOfFirst { it.fpath == file.fpath }.coerceAtLeast(0),
+                                    startMs = fav.posMs, clipAround = clip, back = Screen.Favorites,
+                                )
+                            },
+                            onPlayLocal = { fav ->
+                                scope.launch {
+                                    val local = findLocalVideo(this@MainActivity, fav.fileName)
+                                    if (local != null) screen = Screen.LocalPlay(local, fav.posMs, back = Screen.Favorites)
+                                    else vm.toast("No se encontró la copia en la galería del teléfono")
+                                }
+                            },
+                            startDownload = startDownload,
+                            bottomBar = bottomBar,
+                        )
                         Screen.Live -> LiveScreen(vm) { screen = Screen.Videos }
                         Screen.Stats -> StatsScreen(vm) { screen = Screen.Videos }
                         Screen.AppSettings -> AppSettingsScreen(vm, onShowGuide = { screen = Screen.Guide }) { screen = Screen.Videos }
@@ -171,14 +206,14 @@ class MainActivity : ComponentActivity() {
                             onOpenLocal = { f ->
                                 scope.launch {
                                     val local = findLocalVideo(this@MainActivity, f.name)
-                                    if (local != null) screen = Screen.LocalPlay(local)
+                                    if (local != null) screen = Screen.LocalPlay(local, back = Screen.Videos)
                                     else vm.toast("No se encontró ${f.name} en la galería del teléfono")
                                 }
                             },
                             startDownload = startDownload,
                             bottomBar = bottomBar,
                         )
-                        is Screen.Play -> PlayerScreen(s.files, s.start, vm, startDownload) { screen = Screen.Videos }
+                        is Screen.Play -> PlayerScreen(s.files, s.start, vm, startDownload, s.startMs, s.clipAround) { screen = s.back }
                         Screen.Diag -> DiagnosticsScreen(vm) { screen = Screen.Videos }
                         Screen.About -> AboutScreen(vm) { screen = Screen.Videos }
                         Screen.Settings -> SettingsScreen(vm) { screen = Screen.Videos }

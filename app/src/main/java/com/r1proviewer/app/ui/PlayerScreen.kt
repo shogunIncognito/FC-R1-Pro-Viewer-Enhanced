@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -138,6 +139,8 @@ fun PlayerScreen(
     startIndex: Int,
     vm: AppViewModel,
     startDownload: (List<VideoFile>) -> Unit,
+    startPosMs: Long = 0L,
+    clipAroundStart: Boolean = false,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -191,14 +194,18 @@ fun PlayerScreen(
             .build().apply {
                 setMediaItems(
                     playlist.map { MediaItem.Builder().setUri(it.url).setMediaId(it.fpath).build() },
-                    startIndex, 0L,
+                    startIndex, startPosMs,
                 )
                 prepare()
                 playWhenReady = true
             }
     }
 
+    var favDialog by remember { mutableStateOf(false) }
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
+
     /** Salta a un tiempo global del viaje actual (cambia de trozo si hace falta). */
+
     fun seekGlobal(ms: Long) {
         val t = trip ?: return player.seekTo(ms)
         val (ci, pos) = t.locate(ms)
@@ -348,6 +355,41 @@ fun PlayerScreen(
         windowEnd = (clipEnd + CLIP_MARGIN_MS).coerceAtMost(tripDurationMs)
     }
 
+    /** Arma el editor de clip con ±1 min alrededor del momento global [g]. */
+    fun clipAround(g: Long) {
+        clipStart = (g - 60_000).coerceAtLeast(0)
+        clipEnd = (g + 60_000).coerceAtMost(tripDurationMs)
+        recenterWindow()
+        clipTripId = trip?.id
+        resetZoom()
+        clipMode = true
+    }
+
+    /** Guarda el momento actual como favorito (con miniatura) y, si se pidió, una copia en el teléfono. */
+    fun saveFavorite(note: String, copy: Int) {
+        val f = current ?: return
+        val pos = player.currentPosition
+        val tv = playerView?.videoSurfaceView as? TextureView
+        val vs = player.videoSize
+        val thumb = if (tv != null && tv.isAvailable && vs.width > 0) tv.getBitmap(320, 320 * vs.height / vs.width) else null
+        scope.launch {
+            vm.addFavorite(f, pos, note, thumb)
+            when (copy) {
+                1 -> { clipAround(globalPos); vm.toast("Favorito guardado. Ajusta el tramo y toca Crear clip para guardar la copia.") }
+                2 -> { startDownload(listOf(f)); vm.toast("Favorito guardado. Descargando el trozo completo al teléfono.") }
+                else -> vm.toast("Favorito guardado")
+            }
+        }
+    }
+
+    // Abierto desde un favorito con "Guardar clip": se arma el tramo ±1 min al cargar.
+    LaunchedEffect(Unit) {
+        if (!clipAroundStart) return@LaunchedEffect
+        var waited = 0
+        while (player.playbackState != Player.STATE_READY && waited < 10_000) { delay(100); waited += 100 }
+        clipAround(trip?.globalMs(chunkInTrip, startPosMs) ?: startPosMs)
+    }
+
     fun startClipMode() {
         clipStart = globalPos
         clipEnd = minOf(globalPos + 30_000, tripDurationMs)
@@ -413,7 +455,8 @@ fun PlayerScreen(
     fun ActionButtons() {
         val f = current
         val dl = f?.let { dlStatus[it.fpath] }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ActionTile(R.drawable.ic_star_border, "Favorito", { favDialog = true }, tint = Amber)
             ActionTile(R.drawable.ic_photo_camera, "Foto", ::captureFrame)
             ActionTile(R.drawable.ic_content_cut, "Clip", ::startClipMode)
             val isDown = f != null && f.name in downloaded
@@ -650,7 +693,11 @@ fun PlayerScreen(
                 ) {
                     ActionButtons()
                     trip?.takeIf { it.durationSec > 90 }?.let { t ->
-                        TripStrip(t, globalPos, vm.thumbs, onSeek = { ms ->
+                        val favMinutes = favorites.mapNotNull { fav ->
+                            val i = t.files.indexOfFirst { it.name == fav.fileName }
+                            if (i >= 0) (t.globalMs(i, fav.posMs) / 60_000).toInt() else null
+                        }.toSet()
+                        TripStrip(t, globalPos, vm.thumbs, marks = favMinutes, onSeek = { ms ->
                             player.setSeekParameters(SeekParameters.EXACT)
                             seekGlobal(ms)
                         })
@@ -661,6 +708,45 @@ fun PlayerScreen(
     }
 
     // ---------------------------------------------------------------- diálogos
+
+    if (favDialog) {
+        var note by remember { mutableStateOf("") }
+        var copy by remember { mutableIntStateOf(0) }
+        AlertDialog(
+            onDismissRequest = { favDialog = false },
+            icon = { AppIcon(R.drawable.ic_star, null, tint = Amber) },
+            title = { Text("Marcar este momento") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        current?.start?.plusNanos(player.currentPosition * 1_000_000)?.format(TITLE_FMT) ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        note, { note = it }, label = { Text("Nota (opcional)") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    )
+                    Text("Proteger con una copia en el teléfono", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "El intercomunicador borra lo más viejo cuando se llena. Una copia en el teléfono no se pierde.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    listOf("Sin copia", "Clip de ±1 min (liviano)", "Trozo completo (~760 MB)").forEachIndexed { i, label ->
+                        Row(
+                            Modifier.fillMaxWidth().selectable(selected = copy == i, onClick = { copy = i }),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = copy == i, onClick = { copy = i })
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = { favDialog = false; saveFavorite(note, copy) }) { Text("Guardar") } },
+            dismissButton = { TextButton(onClick = { favDialog = false }) { Text("Cancelar") } },
+        )
+    }
 
     if (chooseQuality) {
         val secs = (clipEnd - clipStart) / 1000

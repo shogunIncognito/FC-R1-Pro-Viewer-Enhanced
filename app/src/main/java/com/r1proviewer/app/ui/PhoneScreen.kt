@@ -261,12 +261,12 @@ private fun LocalThumb(m: LocalMedia, modifier: Modifier) {
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LocalPlayerScreen(media: LocalMedia, onBack: () -> Unit) {
+fun LocalPlayerScreen(media: LocalMedia, startMs: Long = 0L, onBack: () -> Unit) {
     val context = LocalContext.current
     BackHandler(onBack = onBack)
     val player = remember(media.uri) {
         ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(media.uri))
+            setMediaItem(MediaItem.fromUri(media.uri), startMs)
             prepare()
             playWhenReady = true
         }

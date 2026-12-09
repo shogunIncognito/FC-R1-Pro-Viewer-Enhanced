@@ -41,7 +41,7 @@ private val HM = DateTimeFormatter.ofPattern("HH:mm")
  * en recorridos largos: se recorre con el dedo y al tocar una escena se salta ahí.
  */
 @Composable
-fun TripStrip(trip: Trip, globalPosMs: Long, thumbs: Thumbnails, onSeek: (Long) -> Unit) {
+fun TripStrip(trip: Trip, globalPosMs: Long, thumbs: Thumbnails, marks: Set<Int> = emptySet(), onSeek: (Long) -> Unit) {
     val minutes = ((trip.durationSec + 59) / 60).toInt().coerceAtLeast(1)
     val currentMin = (globalPosMs / 60_000).toInt().coerceIn(0, minutes - 1)
     val state = rememberLazyListState()
@@ -85,6 +85,9 @@ fun TripStrip(trip: Trip, globalPosMs: Long, thumbs: Thumbnails, onSeek: (Long) 
                         contentAlignment = Alignment.Center,
                     ) {
                         img?.let { Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                        if (m in marks) Box(Modifier.align(Alignment.TopEnd).padding(2.dp)) {
+                            AppIcon(com.r1proviewer.app.R.drawable.ic_star, "Favorito", Modifier.size(16.dp), tint = Amber)
+                        }
                     }
                     val clock = trip.start?.plusMinutes(m.toLong())?.format(HM) ?: fmtClock(m * 60_000L)
                     Text(

@@ -121,6 +121,8 @@ fun ListScreen(
     val dlStatus by Downloads.status.collectAsStateWithLifecycle()
     val downloaded by Downloads.downloaded.collectAsStateWithLifecycle()
     val wish by Downloads.wish.collectAsStateWithLifecycle()
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    val favNames = remember(favorites) { favorites.map { it.fileName }.toSet() }
     var confirmDelete by remember { mutableStateOf(false) }
     // Sin conexión se muestra la lista guardada; los videos no descargados se pueden "marcar".
     val offline = ui.offlineSince != null || conn !is ConnState.Ready
@@ -263,7 +265,7 @@ fun ListScreen(
                 // Deslizar hacia abajo para refrescar la lista.
                 else -> PullToRefreshBox(isRefreshing = ui.loading, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
                     FileList(
-                        files, vm.thumbs, selected, dlStatus, downloaded, wish, online = !offline,
+                        files, vm.thumbs, selected, dlStatus, downloaded, wish, online = !offline, favNames = favNames,
                         onClick = { f -> if (selecting) vm.toggleSelected(f) else openVideo(f) },
                         onLongClick = vm::toggleSelected,
                         onDayClick = { items ->
@@ -398,6 +400,7 @@ private fun FileList(
     downloaded: Set<String>,
     wish: Set<String>,
     online: Boolean,
+    favNames: Set<String>,
     onClick: (VideoFile) -> Unit,
     onLongClick: (VideoFile) -> Unit,
     onDayClick: (List<VideoFile>) -> Unit,
@@ -419,7 +422,7 @@ private fun FileList(
                 if (trip.files.size == 1) {
                     val f = trip.first
                     item(key = f.fpath) {
-                        Box(Modifier.animateItem()) { VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, wished = f.fpath in wish, online = online) }
+                        Box(Modifier.animateItem()) { VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, wished = f.fpath in wish, online = online, favorite = f.name in favNames) }
                     }
                 } else {
                     val open = expanded[trip.id] == true
@@ -438,7 +441,7 @@ private fun FileList(
                     if (open) {
                         items(trip.files, key = { it.fpath }) { f ->
                             Box(Modifier.animateItem().padding(start = 24.dp)) {
-                                VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, compact = true, wished = f.fpath in wish, online = online)
+                                VideoCard(f, thumbs, selecting, f.fpath in selected, dlStatus[f.fpath], f.name in downloaded, onClick, onLongClick, compact = true, wished = f.fpath in wish, online = online, favorite = f.name in favNames)
                             }
                         }
                     }
@@ -523,6 +526,7 @@ private fun VideoCard(
     compact: Boolean = false,
     wished: Boolean = false,
     online: Boolean = true,
+    favorite: Boolean = false,
 ) {
     ItemCard(selected = isSelected, onClick = { onClick(f) }, onLongClick = { onLongClick(f) }) {
         if (selecting) Checkbox(checked = isSelected, onCheckedChange = { onClick(f) })
@@ -531,6 +535,9 @@ private fun VideoCard(
             Thumb(f, thumbs, Modifier.size(width = w, height = w * 9 / 16).clip(MaterialTheme.shapes.small), online)
             Badge((if (f.durationIsEstimate) "≈" else "") + shortDuration(f.durationSec), Modifier.align(Alignment.BottomEnd).padding(4.dp))
             if (f.readOnly) Badge("", Modifier.align(Alignment.TopStart).padding(4.dp), icon = R.drawable.ic_lock)
+            if (favorite) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                AppIcon(R.drawable.ic_star, "Tiene favoritos", Modifier.size(18.dp), tint = Amber)
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

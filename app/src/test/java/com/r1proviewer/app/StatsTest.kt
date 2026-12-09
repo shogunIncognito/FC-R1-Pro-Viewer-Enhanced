@@ -10,6 +10,7 @@ import com.r1proviewer.app.net.inferChunkMinutes
 import com.r1proviewer.app.net.recordingBytesPerSecond
 import com.r1proviewer.app.net.recordingStats
 import com.r1proviewer.app.net.segments
+import com.r1proviewer.app.net.windowAround
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -79,6 +80,23 @@ class StatsTest {
         assertEquals(c.savedAtMillis, back.savedAtMillis)
         assertEquals(c.freeBytes, back.freeBytes)
         assertNull(decodeCatalog("basura"))
+    }
+
+    @Test
+    fun favorites_roundTripAndWindow() {
+        val favs = listOf(
+            com.r1proviewer.app.net.Favorite("a1", trip3[1].name, trip3[1].fpath, 30_000, 1L, "casi\tchoque\nen la 80"),
+            com.r1proviewer.app.net.Favorite("a2", trip3[0].name, trip3[0].fpath, 5_000, 2L),
+        )
+        val back = com.r1proviewer.app.net.decodeFavorites(com.r1proviewer.app.net.encodeFavorites(favs))
+        assertEquals(2, back.size)
+        assertEquals("casi choque en la 80", back[0].note) // tabuladores/saltos no rompen el archivo
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 4, 7, 10, 30), back[0].moment)
+        val trip = groupTrips(trip3).single()
+        // Favorito a los 30 s del 2º trozo = 630 s del viaje → ±60 s
+        assertEquals(570_000L to 690_000L, trip.windowAround(trip3[1].name, 30_000))
+        // Al inicio del viaje no baja de 0
+        assertEquals(0L to 65_000L, trip.windowAround(trip3[0].name, 5_000))
     }
 
     @Test
