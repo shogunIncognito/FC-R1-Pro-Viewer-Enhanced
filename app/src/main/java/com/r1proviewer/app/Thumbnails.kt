@@ -98,6 +98,37 @@ class Thumbnails(private val api: NovatekApi, cacheDir: File, private val online
         return bmp
     }
 
+    /** Miniatura de una FOTO: EXIF por Range; si no trae, se decodifica la foto reducida. */
+    suspend fun loadPhoto(f: VideoFile, photoFile: suspend (VideoFile) -> File?): ImageBitmap? {
+        mem.get(f.name)?.let { return it }
+        if (f.name in failed) return null
+        val file = File(disk, f.name + ".jpg")
+        var bytes = withContext(Dispatchers.IO) { if (file.exists()) file.readBytes() else null }
+        if (bytes == null && !online()) return null
+        if (bytes == null) {
+            bytes = try { api.photoExifThumb(f) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            if (bytes == null) {
+                // Sin miniatura EXIF: foto completa, reducida a ~320 px.
+                val full = try { photoFile(f) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                bytes = full?.let { pf ->
+                    withContext(Dispatchers.Default) {
+                        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(pf.absolutePath, o)
+                        var sample = 1
+                        while (o.outWidth / (sample * 2) >= 320) sample *= 2
+                        BitmapFactory.decodeFile(pf.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })?.let { b ->
+                            java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+                        }
+                    }
+                }
+            }
+            if (bytes != null) withContext(Dispatchers.IO) { runCatching { file.writeBytes(bytes) } }
+        }
+        val bmp = bytes?.let { b -> withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() } }
+        if (bmp == null) failed += f.name else mem.put(f.name, bmp)
+        return bmp
+    }
+
     /** Borra todas las miniaturas guardadas (memoria y disco). */
     fun clearAll() {
         mem.evictAll()

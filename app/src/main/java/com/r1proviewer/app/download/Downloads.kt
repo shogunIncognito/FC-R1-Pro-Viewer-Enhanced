@@ -93,6 +93,12 @@ object Downloads {
         prefs(context).edit().putStringSet(KEY_DONE, _downloaded.value).apply()
     }
 
+    /** Marca un archivo como guardado en el teléfono (p. ej. una foto). */
+    fun markSaved(context: Context, name: String) {
+        _downloaded.update { it + name }
+        prefs(context).edit().putStringSet(KEY_DONE, _downloaded.value).apply()
+    }
+
     fun cancelAll(context: Context) {
         synchronized(queue) {
             queue.clear()

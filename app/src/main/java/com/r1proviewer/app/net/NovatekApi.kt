@@ -146,6 +146,24 @@ class NovatekApi(private val conn: DeviceConnection) {
     }
 
     /** Miniatura alternativa: un fotograma sacado del propio video (requiere Range). */
+    /**
+     * Miniatura de una FOTO: las JPEG de la cámara traen una miniatura EXIF al principio, así que
+     * basta con bajar los primeros 128 KB (Range) en vez de la foto entera.
+     */
+    suspend fun photoExifThumb(f: VideoFile): ByteArray? = request(f.urlPath, mapOf("Range" to "bytes=0-131071")) { r ->
+        if (r.code != 206 && r.code != 200) return@request null
+        val head = r.body?.byteStream()?.let { readUpTo(it, 131_072) } ?: return@request null
+        runCatching { android.media.ExifInterface(java.io.ByteArrayInputStream(head)).thumbnailBytes }.getOrNull()
+    }
+
+    /** Descarga una foto completa a [out] (unos MB). */
+    suspend fun downloadTo(f: VideoFile, out: java.io.File) = request(f.urlPath) { r ->
+        if (!r.isSuccessful) throw HttpStatusException(r.code)
+        val tmp = java.io.File(out.parentFile, out.name + ".part")
+        r.body!!.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+        if (!tmp.renameTo(out)) { tmp.copyTo(out, overwrite = true); tmp.delete() }
+    }
+
     suspend fun extractFrame(f: VideoFile, timeUs: Long = 2_000_000, maxWidth: Int = 320): ByteArray? = gate.withLock {
         withContext(Dispatchers.IO) { extractFrameJpeg(conn.client, f, timeUs, maxWidth) }
     }

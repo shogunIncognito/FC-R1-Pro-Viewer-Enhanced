@@ -37,6 +37,7 @@ import com.r1proviewer.app.ui.SettingsScreen
 import com.r1proviewer.app.ui.R1Theme
 import com.r1proviewer.app.ui.StatsScreen
 import com.r1proviewer.app.ui.FavoritesScreen
+import com.r1proviewer.app.ui.PhotoScreen
 import com.r1proviewer.app.ui.AppSettingsScreen
 import com.r1proviewer.app.ui.OnboardingScreen
 import com.r1proviewer.app.ui.findLocalVideo
@@ -78,6 +79,7 @@ private sealed interface Screen {
     data object Phone : Screen
     data class LocalPlay(val media: LocalMedia, val startMs: Long = 0L, val back: Screen = Phone) : Screen
     data object Favorites : Screen
+    data class Photo(val photo: VideoFile) : Screen
     data object Live : Screen
     data object Stats : Screen
     data object AppSettings : Screen
@@ -186,6 +188,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Screen.Live -> LiveScreen(vm) { screen = Screen.Videos }
                         Screen.Stats -> StatsScreen(vm) { screen = Screen.Videos }
+                        is Screen.Photo -> PhotoScreen(s.photo, vm) { screen = Screen.Videos }
                         Screen.AppSettings -> AppSettingsScreen(vm, onShowGuide = { screen = Screen.Guide }) { screen = Screen.Videos }
                         Screen.Guide -> OnboardingScreen {
                             vm.prefs.setOnboardingDone(true)
@@ -203,6 +206,7 @@ class MainActivity : ComponentActivity() {
                             onLive = { screen = Screen.Live },
                             onStats = { screen = Screen.Stats },
                             onAppSettings = { screen = Screen.AppSettings },
+                            onOpenPhoto = { screen = Screen.Photo(it) },
                             // Sin conexión: un video ya descargado se abre desde la galería del teléfono.
                             onOpenLocal = { f ->
                                 scope.launch {

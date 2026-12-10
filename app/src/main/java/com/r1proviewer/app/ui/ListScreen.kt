@@ -39,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -112,6 +113,7 @@ fun ListScreen(
     onOpenLocal: (VideoFile) -> Unit = {},
     onStats: () -> Unit = {},
     onAppSettings: () -> Unit = {},
+    onOpenPhoto: (VideoFile) -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
 ) {
     val conn by vm.conn.state.collectAsStateWithLifecycle()
@@ -230,6 +232,15 @@ fun ListScreen(
             if (ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             UpdatePanel(vm, showUpToDate = false)
             ConnectionNotice(conn, hasSavedList = ui.files != null, onReconnect = vm::reconnect)
+            val autoRec by vm.autoRecording.collectAsStateWithLifecycle()
+            if (conn is ConnState.Ready && autoRec == 0) {
+                NoticeCard(
+                    R.drawable.ic_error_outline,
+                    "No volverá a grabar solo al desconectarte",
+                    "\"Grabar al desconectar la app\" está apagado: revisa que el intercomunicador esté grabando antes de salir.",
+                    isError = true,
+                ) { TextButton(onClick = onSettings) { Text("Ir a Ajustes") } }
+            }
             val battery by vm.battery.collectAsStateWithLifecycle()
             if (conn is ConnState.Ready && vm.isLowBattery(battery)) {
                 NoticeCard(
@@ -258,8 +269,29 @@ fun ListScreen(
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
+            val showPhotos by vm.showPhotos.collectAsStateWithLifecycle()
+            val visiblePhotos = remember(ui.photos, dayFilter) { dayFilter?.let { d -> ui.photos.filter { it.day == d } } ?: ui.photos }
+            if (ui.photos.isNotEmpty()) {
+                Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !showPhotos, onClick = { vm.showPhotos.value = false },
+                        label = { Text("Videos · ${visible?.size ?: 0}") },
+                        leadingIcon = { AppIcon(R.drawable.ic_videocam, null, Modifier.size(18.dp)) },
+                    )
+                    FilterChip(
+                        selected = showPhotos, onClick = { vm.clearSelection(); vm.showPhotos.value = true },
+                        label = { Text("Fotos · ${visiblePhotos.size}") },
+                        leadingIcon = { AppIcon(R.drawable.ic_photo_camera, null, Modifier.size(18.dp)) },
+                    )
+                }
+            }
             val files = visible
-            when {
+            if (showPhotos && ui.photos.isNotEmpty()) {
+                if (visiblePhotos.isEmpty()) EmptyState(R.drawable.ic_photo_camera, "Sin fotos ese día", "Elige otro día en el calendario.")
+                else PullToRefreshBox(isRefreshing = ui.loading, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
+                    PhotoGrid(visiblePhotos, vm, online = !offline, onOpen = onOpenPhoto)
+                }
+            } else when {
                 files == null && (ui.loading || conn is ConnState.Checking) -> SkeletonList()
                 files == null -> EmptyState(
                     R.drawable.ic_wifi,

@@ -193,6 +193,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _selected.update { sel -> sel.intersect(files.map { it.fpath }.toSet()) }
                 refreshFreeSpace()
                 refreshBattery()
+                _autoRecording.value = quiet { api.currentValues()[2012] }
                 saveCatalog()
                 startWishedDownloads(files)
             } catch (e: Exception) {
@@ -386,7 +387,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val still = remaining.map { it.fpath }.toSet()
             val deleted = targets.filter { it.fpath !in still }
             val failed = targets.size - deleted.size
-            _list.update { it.copy(files = remaining, busy = null) }
+            _list.update { it.copy(files = remaining.filter { f -> f.isVideo }, photos = remaining.filter { f -> f.isPhoto }, busy = null) }
             _selected.update { it - deleted.map { f -> f.fpath }.toSet() }
             refreshFreeSpace()
             toast(
@@ -443,6 +444,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val r = api.cmd(cmd, par = par)
                 val values = api.currentValues()
                 _settings.update { it.copy(values = values, busy = null) }
+                _autoRecording.value = values[2012]
                 toast(
                     when {
                         values[cmd] == par -> "Ajustado: $label"
@@ -498,6 +500,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------ Descargas
+
+    // ------------------------------------------------------------------ Fotos del intercomunicador
+
+    /** Pestaña Videos/Fotos de la lista (se conserva al volver del visor). */
+    val showPhotos = MutableStateFlow(false)
+    private val photoDir = File(app.cacheDir, "photos").apply { mkdirs() }
+
+    /** Foto completa en caché (se baja la primera vez). */
+    suspend fun photoFile(f: VideoFile): File {
+        val out = File(photoDir, f.name)
+        if (!out.exists() || out.length() != f.size) withContext(Dispatchers.IO) { out.delete() }.also { api.downloadTo(f, out) }
+        return out
+    }
+
+    suspend fun savePhotoToGallery(f: VideoFile): Boolean = try {
+        saveToGallery(getApplication(), photoFile(f), "image/jpeg").also { if (it) Downloads.markSaved(getApplication(), f.name) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLog.error("Guardar foto ${f.name}: ${friendlyError(e)}")
+        false
+    }
+
+    // ------------------------------------------------------------------ Grabar al desconectar (2012)
+
+    private val _autoRecording = MutableStateFlow<Int?>(null)
+    /** Valor de 2012 WIFI_AUTO_RECORDING: 0 = NO vuelve a grabar solo al desconectar la app. */
+    val autoRecording: StateFlow<Int?> = _autoRecording.asStateFlow()
 
     fun download(files: List<VideoFile>) {
         Downloads.enqueue(getApplication(), files)

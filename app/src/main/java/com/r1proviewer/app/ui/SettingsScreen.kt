@@ -132,6 +132,12 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     Text(r.title, style = MaterialTheme.typography.titleMedium)
                     Text(label, color = MaterialTheme.colorScheme.primary)
                     Text(r.help, style = MaterialTheme.typography.bodySmall)
+                    if (r.cmd == 2012 && current == 0) Text(
+                        "Está APAGADO: al desconectar la app el intercomunicador NO volverá a grabar solo. " +
+                            "Revisa que esté grabando antes de salir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
                 HorizontalDivider()
             }
