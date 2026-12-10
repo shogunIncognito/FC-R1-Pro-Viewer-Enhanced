@@ -239,6 +239,8 @@ fun PlayerScreen(
         }
     }
 
+    PauseOnBackground(player)
+
     // Pantalla completa: en horizontal se esconden barra de estado, navegación y título.
     LaunchedEffect(landscape) {
         zoom = 1f; panX = 0f; panY = 0f

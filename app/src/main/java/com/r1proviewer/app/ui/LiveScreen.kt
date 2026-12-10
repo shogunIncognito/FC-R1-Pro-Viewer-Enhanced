@@ -149,6 +149,8 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
             if (sentLiveStart) vm.sendInBackground(2015, 0)
         }
     }
+    PauseOnBackground(player)
+
     LaunchedEffect(Unit) {
         // cmd 2019 (Novatek GET_LIVEVIEW_FMT) devuelve el enlace exacto de la vista en vivo.
         status = "Preguntando al equipo su dirección de vista en vivo…"

@@ -92,8 +92,18 @@ fun FavoritesScreen(
     val context = LocalContext.current
     var localClips by remember { mutableStateOf<List<Pair<LocalMedia, Pair<java.time.LocalDateTime, Long>>>>(emptyList()) }
     LaunchedEffect(favorites.size) {
-        localClips = queryLocalMedia(context).filter { it.isVideo }
-            .mapNotNull { m -> parseClipName(m.name)?.let { m to it } }
+        val gallery = queryLocalMedia(context).filter { it.isVideo }
+        // También los clips recién creados que siguen en la carpeta temporal de la app.
+        val temp = withContext(Dispatchers.IO) {
+            vm.shareDir.listFiles().orEmpty().filter { it.name.endsWith(".mp4", true) }.map { f ->
+                LocalMedia(android.net.Uri.fromFile(f), f.name, true, f.length(), f.lastModified() / 1000, 0)
+            }
+        }
+        localClips = (gallery + temp).mapNotNull { m -> parseClipName(m.name)?.let { m to it } }
+        com.r1proviewer.app.AppLog.info(
+            "Favoritos: ${gallery.size} videos en galería, ${temp.size} temporales, clips reconocidos: " +
+                localClips.joinToString { it.first.name }.ifEmpty { "ninguno" },
+        )
     }
     fun clipFor(fav: Favorite): Pair<LocalMedia, Long>? {
         val moment = fav.moment ?: return null
@@ -146,7 +156,10 @@ fun FavoritesScreen(
                             file != null && online -> onPlay(fav, file, false)
                             isDown -> onPlayLocal(fav)
                             clip != null -> onPlayLocalMedia(clip.first, clip.second)
-                            else -> vm.toast(if (file == null) "Este video ya no está en el intercomunicador" else "Conéctate al intercomunicador para verlo")
+                            else -> {
+                                com.r1proviewer.app.AppLog.info("Favorito sin copia local: ${fav.fileName} @ ${fav.posMs} ms (momento ${fav.moment})")
+                                vm.toast(if (file == null) "Este video ya no está en el intercomunicador" else "Conéctate al intercomunicador para verlo")
+                            }
                         }
                     },
                     onClip = {

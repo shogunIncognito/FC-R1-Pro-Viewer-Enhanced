@@ -40,6 +40,9 @@ data class VideoFile(
     val durationSec: Long = realDuration ?: (size / BYTES_PER_SECOND_ESTIMATE)
     val durationIsEstimate: Boolean = realDuration == null
 
+    val isVideo: Boolean = name.substringAfterLast('.').uppercase() in setOf("MP4", "MOV", "TS", "AVI")
+    val isPhoto: Boolean = name.substringAfterLast('.').uppercase() in setOf("JPG", "JPEG")
+
     /** Atributo FAT: bit 0 = solo lectura (típico de videos bloqueados/protegidos por evento). */
     val readOnly: Boolean = attr and 1 != 0
 

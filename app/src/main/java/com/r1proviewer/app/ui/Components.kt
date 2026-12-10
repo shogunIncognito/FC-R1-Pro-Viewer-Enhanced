@@ -190,6 +190,19 @@ fun NoticeCard(
 }
 
 
+/** Pausa el reproductor cuando la app pasa a segundo plano (minimizar, bloquear pantalla). */
+@Composable
+fun PauseOnBackground(player: androidx.media3.common.Player) {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner, player) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) player.pause()
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+}
+
 /** Brillo animado para esqueletos de carga ("skeleton loading"). */
 fun Modifier.shimmer(): Modifier = composed {
     val t = rememberInfiniteTransition(label = "shimmer")

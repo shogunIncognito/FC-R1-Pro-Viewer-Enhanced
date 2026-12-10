@@ -46,6 +46,8 @@ data class ListUi(
     val freeBytes: Long? = null,
     /** No null = se está mostrando la lista GUARDADA (sin conexión); hora en que se guardó. */
     val offlineSince: Long? = null,
+    /** Fotos del intercomunicador (carpeta Photo), separadas de los videos. */
+    val photos: List<VideoFile> = emptyList(),
 )
 
 data class SettingsUi(
@@ -184,8 +186,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         thumbs.reset()
         viewModelScope.launch {
             try {
-                val files = api.listFiles()
-                _list.update { it.copy(files = files, loading = false, error = null, offlineSince = null) }
+                val all = api.listFiles()
+                // La lista del equipo puede traer fotos (Novatek/Photo): no se muestran como videos.
+                val files = all.filter { it.isVideo }
+                _list.update { it.copy(files = files, photos = all.filter { it.isPhoto }, loading = false, error = null, offlineSince = null) }
                 _selected.update { sel -> sel.intersect(files.map { it.fpath }.toSet()) }
                 refreshFreeSpace()
                 refreshBattery()
@@ -234,7 +238,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadSavedCatalog() {
         val saved = runCatching { com.r1proviewer.app.net.decodeCatalog(catalogFile.readText()) }.getOrNull() ?: return
-        _list.value = ListUi(files = saved.files, freeBytes = saved.freeBytes, offlineSince = saved.savedAtMillis)
+        _list.value = ListUi(files = saved.files.filter { it.isVideo }, freeBytes = saved.freeBytes, offlineSince = saved.savedAtMillis)
     }
 
     private suspend fun saveCatalog() {
@@ -648,7 +652,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             out("3015 ERROR: ${friendlyError(e)}"); return
         }
         out("\n${files.size} archivos · ATTR ${files.groupingBy { it.attr }.eachCount()}")
-        val f = files.firstOrNull { it.size > 8_000_000 } ?: files.firstOrNull() ?: return
+        out("Por tipo: ${files.groupingBy { it.name.substringAfterLast('.').uppercase() }.eachCount()} · carpetas: ${files.groupingBy { it.folder }.eachCount()}")
+        files.firstOrNull { it.isPhoto }?.let { out("Foto de ejemplo: ${it.fpath} (${it.size / 1000} KB)") }
+        val f = files.firstOrNull { it.isVideo && it.size > 8_000_000 } ?: files.firstOrNull { it.isVideo } ?: return
         out("Prueba con ${f.name} (${f.size / 1_000_000} MB)")
 
         try {

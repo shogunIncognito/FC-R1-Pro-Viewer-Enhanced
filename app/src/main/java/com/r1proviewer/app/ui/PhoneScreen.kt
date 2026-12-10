@@ -272,6 +272,7 @@ fun LocalPlayerScreen(media: LocalMedia, startMs: Long = 0L, onBack: () -> Unit)
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
+    PauseOnBackground(player)
     Scaffold(
         topBar = {
             TopAppBar(
