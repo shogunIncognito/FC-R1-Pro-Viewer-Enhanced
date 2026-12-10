@@ -90,6 +90,41 @@ class ParsersTest {
     }
 
     @Test
+    fun wifi_parseAndValidate() {
+        val xml = "<Function><Cmd>3029</Cmd><Status>0</Status><SSID>FreedConnR</SSID><PASSPHRASE>12345678</PASSPHRASE></Function>"
+        assertEquals("FreedConnR" to "12345678", com.r1proviewer.app.net.parseWifiCredentials(xml))
+        assertEquals(null, com.r1proviewer.app.net.ssidProblem("Mi_Moto-R1"))
+        assertTrue(com.r1proviewer.app.net.ssidProblem("con espacio") != null)
+        assertTrue(com.r1proviewer.app.net.ssidProblem("a&b") != null)
+        assertEquals(null, com.r1proviewer.app.net.passwordProblem("clave.segura_1"))
+        assertTrue(com.r1proviewer.app.net.passwordProblem("corta") != null)
+        assertTrue(com.r1proviewer.app.net.passwordProblem("con#rara1") != null)
+    }
+
+    @Test
+    fun rtspProxy_rewritesPlayToContentBase() {
+        val proxy = com.r1proviewer.app.net.RtspProxy(null)
+        try {
+            val local = proxy.localUrlFor("rtsp://192.168.1.254/xxx.mov")
+            assertEquals("rtsp://127.0.0.1:${proxy.localPort}/xxx.mov", local)
+            // DESCRIBE va al equipo
+            val describe = proxy.testRewriteRequest("DESCRIBE $local RTSP/1.0\r\nCSeq: 2\r\n\r\n")
+            assertTrue(describe.startsWith("DESCRIBE rtsp://192.168.1.254:554/xxx.mov RTSP/1.0"))
+            // La respuesta trae el Content-Base de la sesión; el reproductor lo ve a través del proxy
+            val resp = proxy.testRewriteResponse("RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Base: rtsp://192.168.1.254/00000003/\r\nContent-Length: 0\r\n\r\n")
+            assertTrue(resp.contains("Content-Base: rtsp://127.0.0.1:${proxy.localPort}/00000003/"))
+            // PLAY a la URL original → se reescribe a la sesión (lo que hace RoadCam)
+            val play = proxy.testRewriteRequest("PLAY $local RTSP/1.0\r\nCSeq: 5\r\n\r\n")
+            assertTrue(play, play.startsWith("PLAY rtsp://192.168.1.254/00000003/ RTSP/1.0"))
+            // SETUP del track se resuelve contra el Content-Base
+            val setup = proxy.testRewriteRequest("SETUP rtsp://127.0.0.1:${proxy.localPort}/00000003/track1 RTSP/1.0\r\nCSeq: 3\r\n\r\n")
+            assertTrue(setup.startsWith("SETUP rtsp://192.168.1.254:554/00000003/track1"))
+        } finally {
+            proxy.close()
+        }
+    }
+
+    @Test
     fun prettyOption_names() {
         assertEquals("3 min", prettyOption("CYCLIC_REC_3MIN"))
         assertEquals("Apagado", prettyOption("OFF"))

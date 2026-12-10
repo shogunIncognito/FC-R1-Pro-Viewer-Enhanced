@@ -12,7 +12,7 @@ fun friendlyError(e: Throwable): String = when (e) {
     is SocketTimeoutException ->
         "El intercomunicador no respondió a tiempo. Puede estar ocupado: espera unos segundos y pulsa Reconectar."
     is ConnectException, is NoRouteToHostException ->
-        "No se pudo llegar a $DEVICE_HOST. Revisa que el teléfono esté conectado a la red Wi-Fi del intercomunicador (FreedConn…)."
+        "No se pudo llegar a $DEVICE_HOST. Revisa que el teléfono esté conectado a la red Wi-Fi del intercomunicador."
     is UnknownServiceException ->
         "Android bloqueó la conexión HTTP sin cifrar (error de configuración de la app)."
     is HttpStatusException ->

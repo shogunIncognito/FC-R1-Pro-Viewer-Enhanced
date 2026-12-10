@@ -142,6 +142,8 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 HorizontalDivider()
             }
 
+            WifiSection(vm, ui)
+
             Section("Fecha y hora")
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text("Pone en el intercomunicador la fecha y hora del teléfono (las que se imprimen en el video).", style = MaterialTheme.typography.bodySmall)
@@ -243,6 +245,87 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 }
 
+/** Red Wi-Fi del intercomunicador: ver y cambiar nombre y clave. */
+@Composable
+private fun WifiSection(vm: AppViewModel, ui: com.r1proviewer.app.SettingsUi) {
+    var showPass by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<Pair<String?, String?>?>(null) }
+
+    Section("Red Wi-Fi del intercomunicador")
+    Info("Nombre de la red", ui.wifiSsid ?: "—")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Clave", Modifier.weight(1f))
+        Text(ui.wifiPass?.let { if (showPass) it else "•".repeat(it.length) } ?: "—", fontWeight = FontWeight.Medium)
+        TextButton(onClick = { showPass = !showPass }, enabled = ui.wifiPass != null) { Text(if (showPass) "Ocultar" else "Mostrar") }
+    }
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        OutlinedButton(onClick = {
+            val blocker = vm.wifiChangeBlocker()
+            if (blocker != null) vm.toast(blocker) else editing = true
+        }, enabled = ui.wifiSsid != null && ui.busy == null) { Text("Cambiar nombre o clave") }
+        Text(
+            "Si olvidas la clave: con el intercomunicador en reposo, mantén la tecla Wi-Fi 8 segundos; " +
+                "vuelve a la red de fábrica.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 6.dp),
+        )
+    }
+
+    if (editing) {
+        var ssid by remember { mutableStateOf(ui.wifiSsid.orEmpty()) }
+        var pass by remember { mutableStateOf(ui.wifiPass.orEmpty()) }
+        val ssidErr = com.r1proviewer.app.net.ssidProblem(ssid)
+        val passErr = com.r1proviewer.app.net.passwordProblem(pass)
+        val changed = ssid != ui.wifiSsid || pass != ui.wifiPass
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            icon = { AppIcon(com.r1proviewer.app.R.drawable.ic_wifi, null) },
+            title = { Text("Red Wi-Fi del intercomunicador") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        ssid, { ssid = it.trim() }, label = { Text("Nombre de la red") }, singleLine = true,
+                        isError = ssidErr != null, supportingText = { ssidErr?.let { Text(it) } },
+                    )
+                    OutlinedTextField(
+                        pass, { pass = it.trim() }, label = { Text("Clave") }, singleLine = true,
+                        isError = passErr != null, supportingText = { Text(passErr ?: "8 a 63 caracteres") },
+                    )
+                }
+            },
+            confirmButton = {
+                Button(enabled = ssidErr == null && passErr == null && changed, onClick = {
+                    editing = false
+                    confirm = (ssid.takeIf { it != ui.wifiSsid }) to (pass.takeIf { it != ui.wifiPass })
+                }) { Text("Revisar") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancelar") } },
+        )
+    }
+
+    confirm?.let { (newSsid, newPass) ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("¿Aplicar la nueva red?") },
+            text = {
+                Column {
+                    Text("El intercomunicador reiniciará su Wi-Fi y el teléfono se desconectará. Después conéctate a la red nueva con esta clave. Anótala:")
+                    Text("Red", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 12.dp))
+                    Text(newSsid ?: ui.wifiSsid.orEmpty(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Clave", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+                    Text(newPass ?: ui.wifiPass.orEmpty(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { confirm = null; vm.changeWifi(newSsid, newPass) }) { Text("Aplicar") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
 @Composable
 private fun Section(title: String) {
     val danger = title == "Zona peligrosa"
@@ -251,6 +334,7 @@ private fun Section(title: String) {
         "Equipo" -> com.r1proviewer.app.R.drawable.ic_sd_storage
         "Grabación" -> com.r1proviewer.app.R.drawable.ic_videocam
         "Fecha y hora" -> com.r1proviewer.app.R.drawable.ic_calendar_month
+        "Red Wi-Fi del intercomunicador" -> com.r1proviewer.app.R.drawable.ic_wifi
         else -> com.r1proviewer.app.R.drawable.ic_error_outline
     }
     val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary

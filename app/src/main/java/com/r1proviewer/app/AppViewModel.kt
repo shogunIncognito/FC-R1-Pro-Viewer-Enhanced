@@ -57,6 +57,9 @@ data class SettingsUi(
     val values: Map<Int, Int> = emptyMap(),
     val menu: List<MenuItem> = emptyList(),
     val resolutions: List<com.r1proviewer.app.net.MenuOption> = emptyList(),
+    /** Red Wi-Fi actual del intercomunicador (cmd 3029). */
+    val wifiSsid: String? = null,
+    val wifiPass: String? = null,
     val rawMenu: String = "",
     val firmware: String? = null,
     val freeBytes: Long? = null,
@@ -418,10 +421,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val values = api.currentValues()
                 val (menu, raw) = quiet { api.menu() } ?: (emptyList<MenuItem>() to "")
+                val wifiInfo = quiet { com.r1proviewer.app.net.parseWifiCredentials(api.cmd(3029).raw) }
                 _settings.update {
                     it.copy(
                         loading = false, values = values, menu = menu, rawMenu = raw,
                         resolutions = quiet { api.movieSizes() }.orEmpty(),
+                        wifiSsid = wifiInfo?.first,
+                        wifiPass = wifiInfo?.second,
                         firmware = quiet { api.cmd(3012).string },
                         freeBytes = quiet { api.cmd(3017).value?.toLongOrNull() },
                         battery = quiet { api.cmd(3019).value },
@@ -457,6 +463,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _settings.update { it.copy(busy = null) }
                 toast(friendlyError(e))
+            }
+        }
+    }
+
+    /** No se puede cambiar la red con descargas o clips en curso (se cortarían). */
+    fun wifiChangeBlocker(): String? = when {
+        Downloads.status.value.isNotEmpty() -> "Hay descargas en curso: espera a que terminen o cancélalas."
+        _clip.value is ClipState.Exporting -> "Se está creando un clip: espera a que termine."
+        else -> null
+    }
+
+    /**
+     * Cambia el nombre (3003) y/o la clave (3004) del Wi-Fi del intercomunicador y lo reinicia (3018),
+     * igual que RoadCam. Después el teléfono se desconecta: hay que conectarse a la red nueva.
+     */
+    fun changeWifi(newSsid: String?, newPass: String?) {
+        viewModelScope.launch {
+            _settings.update { it.copy(busy = "Cambiando la red Wi-Fi…") }
+            try {
+                if (newSsid != null) {
+                    val r = api.cmd(3003, str = newSsid)
+                    AppLog.info("3003 (nombre Wi-Fi) → ${r.status}")
+                    if (!r.ok) throw java.io.IOException("El equipo rechazó el nombre (Status ${r.status})")
+                }
+                if (newPass != null) {
+                    val r = api.cmd(3004, str = newPass)
+                    AppLog.info("3004 (clave Wi-Fi) → ${r.status}") // la clave nunca se escribe en el registro
+                    if (!r.ok) throw java.io.IOException("El equipo rechazó la clave (Status ${r.status})")
+                }
+                AppLog.info("3018 (reiniciar Wi-Fi) → " + (quiet { api.cmd(3018).status } ?: "sin respuesta"))
+                _settings.update { it.copy(busy = null, wifiSsid = newSsid ?: it.wifiSsid, wifiPass = newPass ?: it.wifiPass) }
+                toast("Listo. El intercomunicador reinicia su Wi-Fi: conéctate a \"${newSsid ?: _settings.value.wifiSsid}\" con la clave nueva.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _settings.update { it.copy(busy = null) }
+                toast(e.message ?: friendlyError(e))
             }
         }
     }

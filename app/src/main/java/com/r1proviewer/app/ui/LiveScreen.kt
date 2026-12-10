@@ -48,40 +48,38 @@ import com.r1proviewer.app.AppLog
 import com.r1proviewer.app.AppViewModel
 import com.r1proviewer.app.R
 import com.r1proviewer.app.net.DEVICE_HOST
+import com.r1proviewer.app.net.RtspProxy
 import kotlinx.coroutines.launch
 
-/**
- * Direcciones RTSP típicas de Novatek (la del R1 Pro aún no está confirmada):
- * se prueban en orden y se recuerda en el registro la que funcione.
- */
-private val RTSP_CANDIDATES = listOf(
-    "rtsp://$DEVICE_HOST/hello.mov", // la que aparece en el APK de RoadCam
-    "rtsp://$DEVICE_HOST/xxx.mov",
-    "rtsp://$DEVICE_HOST/xxxx.mov",
-    "rtsp://$DEVICE_HOST/live",
-    "rtsp://$DEVICE_HOST:554/",
+/** Intento de conexión: a través del proxy (corrige el PLAY) o directo; RTP por UDP o TCP. */
+private data class LiveAttempt(val viaProxy: Boolean, val tcp: Boolean) {
+    val label: String get() = (if (viaProxy) "proxy" else "directo") + if (tcp) " TCP" else " UDP"
+}
+
+private val ATTEMPTS = listOf(
+    LiveAttempt(viaProxy = true, tcp = false),  // como RoadCam (UDP), con el PLAY corregido
+    LiveAttempt(viaProxy = true, tcp = true),   // todo por la misma conexión
+    LiveAttempt(viaProxy = false, tcp = false), // directo (sin corrección), por si acaso
 )
 
 /**
- * Vista en vivo de la cámara. SOLO se abre al tocar el botón (nunca al iniciar la app) y se
- * apaga al salir. Si ninguna dirección responde, prueba una vez activando la vista previa con
- * cmd 2015 (y la desactiva al salir).
+ * Vista en vivo de la cámara. SOLO se abre al tocar el botón (nunca al iniciar la app).
+ * Secuencia copiada de RoadCam (captura PCAPdroid): 2015=1 (arrancar vista previa), 2019 (enlace),
+ * 3001=1 (modo video) y RTSP. Al salir: 2015=0. NO se manda grabar (2001).
  */
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var attempt by remember { mutableIntStateOf(0) }   // índice en (candidatos × 2 rondas)
+    var attempt by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("Conectando con la cámara…") }
     var failed by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
-    var sentLiveStart by remember { mutableStateOf(false) }
-    // Direcciones a probar: primero la que informe el propio equipo (cmd 2019), luego las típicas.
-    val urls = remember { RTSP_CANDIDATES.toMutableStateList() }
+    var remoteUrl by remember { mutableStateOf("rtsp://$DEVICE_HOST/xxx.mov") }
     BackHandler(onBack = onBack)
 
+    val proxy = remember { RtspProxy(vm.conn.network?.socketFactory).start() }
     val player = remember {
         ExoPlayer.Builder(context)
             // Búfer mínimo: menos retraso respecto a la realidad.
@@ -89,15 +87,16 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
             .build()
     }
 
-    fun tryUrl(i: Int) {
-        val url = urls[i % urls.size]
-        // 1ª ronda por UDP (lo que usa RoadCam); 2ª ronda forzando TCP.
-        val tcp = i >= urls.size
-        status = "Probando $url${if (tcp) " (TCP)" else ""}…"
+    fun tryAttempt(i: Int) {
+        val a = ATTEMPTS[i]
+        val url = if (a.viaProxy) proxy.localUrlFor(remoteUrl) else remoteUrl
+        status = "Conectando (${i + 1}/${ATTEMPTS.size})…"
+        AppLog.info("En vivo intento ${a.label}: $url")
         val source = RtspMediaSource.Factory()
             .setTimeoutMs(8_000)
-            .setForceUseRtpTcp(tcp)
-            .apply { vm.conn.network?.let { setSocketFactory(it.socketFactory) } }
+            .setForceUseRtpTcp(a.tcp)
+            // Al proxy (127.0.0.1) se llega directo; al equipo, por la red Wi-Fi del intercomunicador.
+            .apply { if (!a.viaProxy) vm.conn.network?.let { setSocketFactory(it.socketFactory) } }
             .createMediaSource(MediaItem.fromUri(url))
         player.setMediaSource(source)
         player.prepare()
@@ -109,35 +108,21 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying && !playing) {
                     playing = true
-                    AppLog.info("Vista en vivo OK: ${urls[attempt % urls.size]} (2015=${sentLiveStart})")
+                    AppLog.info("Vista en vivo OK: ${ATTEMPTS[attempt].label}")
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Se anota la causa real (p. ej. "404 Not Found", "Connection refused").
                 var cause: Throwable? = error.cause
                 val causes = buildList { while (cause != null && size < 3) { add("${cause!!.javaClass.simpleName}: ${cause!!.message}"); cause = cause!!.cause } }
-                AppLog.error(
-                    "En vivo ${urls[attempt % urls.size]}${if (attempt >= urls.size) " TCP" else ""}: " +
-                        "${error.errorCodeName} · ${causes.joinToString(" ← ")}",
-                )
+                AppLog.error("En vivo ${ATTEMPTS[attempt].label}: ${error.errorCodeName} · ${causes.joinToString(" ← ")}")
                 val next = attempt + 1
-                when {
-                    next < urls.size -> { attempt = next; tryUrl(next) }
-                    next == urls.size && !sentLiveStart -> scope.launch {
-                        // 2ª ronda: modo video (3001=1, lo usa RoadCam) y arrancar la vista previa (2015=1).
-                        status = "Activando la vista previa del equipo…"
-                        runCatching { AppLog.info("3001 par=1 → " + vm.api.cmd(3001, par = 1).status) }
-                        runCatching { AppLog.info("2015 par=1 → " + vm.api.cmd(2015, par = 1).status) }
-                        sentLiveStart = true
-                        attempt = next
-                        tryUrl(next)
-                    }
-                    next < urls.size * 2 -> { attempt = next; tryUrl(next) }
-                    else -> {
-                        failed = true
-                        status = "No se encontró la transmisión en vivo. Ejecuta el Diagnóstico y pásame el registro."
-                    }
+                if (next < ATTEMPTS.size) {
+                    attempt = next
+                    tryAttempt(next)
+                } else {
+                    failed = true
+                    status = "No se pudo abrir la vista en vivo. Ejecuta el Diagnóstico y pásame el registro."
                 }
             }
         }
@@ -145,20 +130,20 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
         onDispose {
             player.removeListener(listener)
             player.release()
-            // Apaga la vista previa si la encendimos nosotros.
-            if (sentLiveStart) vm.sendInBackground(2015, 0)
+            proxy.close()
+            vm.sendInBackground(2015, 0) // apaga la vista previa, como RoadCam
         }
     }
     PauseOnBackground(player)
 
     LaunchedEffect(Unit) {
-        // cmd 2019 (Novatek GET_LIVEVIEW_FMT) devuelve el enlace exacto de la vista en vivo.
-        status = "Preguntando al equipo su dirección de vista en vivo…"
+        status = "Preparando la cámara…"
+        runCatching { AppLog.info("2015 par=1 → " + vm.api.cmd(2015, par = 1).status) }
         val raw = runCatching { vm.api.cmd(2019).raw }.getOrNull().orEmpty()
-        val links = Regex("rtsp://[^<\\s\"]+").findAll(raw).map { it.value }.toList()
-        AppLog.info("2019 → " + raw.replace(Regex("\\s+"), " ").take(300))
-        links.reversed().forEach { l -> urls.remove(l); urls.add(0, l) }
-        tryUrl(0)
+        Regex("rtsp://[^<\\s\"]+").find(raw)?.value?.let { remoteUrl = it }
+        AppLog.info("2019 → $remoteUrl")
+        runCatching { AppLog.info("3001 par=1 → " + vm.api.cmd(3001, par = 1).status) }
+        tryAttempt(0)
     }
 
     Scaffold(
@@ -186,7 +171,7 @@ fun LiveScreen(vm: AppViewModel, onBack: () -> Unit) {
                         Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(status, color = Color.White)
                             if (failed) Button(onClick = {
-                                failed = false; attempt = 0; tryUrl(0)
+                                failed = false; attempt = 0; tryAttempt(0)
                             }, modifier = Modifier.padding(top = 8.dp)) { Text("Reintentar") }
                         }
                     }

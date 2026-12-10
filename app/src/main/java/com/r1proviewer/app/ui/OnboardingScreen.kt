@@ -44,7 +44,7 @@ private val PAGES = listOf(
     ),
     GuidePage(
         R.drawable.ic_wifi, "Conéctate al intercomunicador",
-        "1. Enciende el Wi-Fi del R1 Pro.\n2. En el Wi-Fi del teléfono, elige la red FreedConn.\n" +
+        "1. Enciende el Wi-Fi del R1 Pro.\n2. En el Wi-Fi del teléfono, elige la red del intercomunicador (de fábrica, FreedConn).\n" +
             "3. Si avisa que no tiene internet, elige mantener la conexión.\n\nLa app detecta la conexión sola.",
     ),
     GuidePage(

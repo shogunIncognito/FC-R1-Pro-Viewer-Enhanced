@@ -412,7 +412,7 @@ private fun ConnectionNotice(state: ConnState, hasSavedList: Boolean, onReconnec
         } else NoticeCard(
             R.drawable.ic_wifi_off,
             "Conecta el teléfono al intercomunicador",
-            "Enciende el Wi-Fi del R1 Pro y conéctate a la red FreedConn. Si el teléfono avisa que no tiene internet, elige mantener la conexión.",
+            "Enciende el Wi-Fi del R1 Pro y conéctate a su red (de fábrica se llama FreedConn). Si el teléfono avisa que no tiene internet, elige mantener la conexión.",
         ) {
             Button(onClick = openWifi) { Text("Abrir Wi-Fi") }
             OutlinedButton(onClick = onReconnect) { Text("Reconectar") }

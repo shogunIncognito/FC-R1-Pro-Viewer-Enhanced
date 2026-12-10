@@ -67,6 +67,37 @@ private val NEVER_EDITABLE = setOf(3009, 3021, 1001, 2001, 2015, 2016, 2017, 201
 
 fun isEditableCmd(cmd: Int) = cmd !in NEVER_EDITABLE
 
+// ------------------------------------------------------------------ Red Wi-Fi del equipo (3029 / 3003 / 3004 / 3018)
+
+/** Respuesta de cmd 3029 → (nombre de la red, clave). */
+fun parseWifiCredentials(xml: String): Pair<String?, String?> {
+    val leaves = xmlLeaves(xml)
+    val ssid = leaves.firstOrNull { it.first.contains("SSID", ignoreCase = true) }?.second
+    val pass = leaves.firstOrNull { Regex("PASS|PWD|KEY", RegexOption.IGNORE_CASE).containsMatchIn(it.first) }?.second
+    return ssid to pass
+}
+
+/**
+ * Solo letras, números, guion, guion bajo y punto: así no hay sorpresas con cómo el equipo
+ * interpreta caracteres especiales en la URL (espacios, &, #, +, %…).
+ */
+private val SAFE = Regex("^[A-Za-z0-9._-]+$")
+
+/** null si es válido; si no, el motivo en español. */
+fun ssidProblem(s: String): String? = when {
+    s.isEmpty() -> "Escribe un nombre"
+    s.length > 32 -> "Máximo 32 caracteres"
+    !SAFE.matches(s) -> "Solo letras, números, guion (-), guion bajo (_) y punto (.)"
+    else -> null
+}
+
+fun passwordProblem(s: String): String? = when {
+    s.length < 8 -> "Mínimo 8 caracteres"
+    s.length > 63 -> "Máximo 63 caracteres"
+    !SAFE.matches(s) -> "Solo letras, números, guion (-), guion bajo (_) y punto (.)"
+    else -> null
+}
+
 /** Texto de una opción según el ajuste (casos especiales del R1 Pro). */
 fun optionLabel(cmd: Int, o: MenuOption): String = when {
     cmd == 3007 && o.id.equals("ON", ignoreCase = true) -> "Nunca (siempre encendido)"
