@@ -26,6 +26,15 @@ class AppPrefs(context: Context) {
     /** Calidad que aparece elegida por defecto al crear un clip. */
     val clipQuality: StateFlow<ClipQuality> = _clipQuality.asStateFlow()
 
+    private val _autoSyncTime = MutableStateFlow(prefs.getBoolean("hora_auto", true))
+    /** Sincronizar la fecha y hora del intercomunicador con el teléfono al conectar (como RoadCam). */
+    val autoSyncTime: StateFlow<Boolean> = _autoSyncTime.asStateFlow()
+
+    fun setAutoSyncTime(on: Boolean) {
+        _autoSyncTime.value = on
+        prefs.edit().putBoolean("hora_auto", on).apply()
+    }
+
     private val _onboardingDone = MutableStateFlow(prefs.getBoolean("guia_vista", false))
     val onboardingDone: StateFlow<Boolean> = _onboardingDone.asStateFlow()
 

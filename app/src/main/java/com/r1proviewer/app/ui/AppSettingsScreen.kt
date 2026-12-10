@@ -61,6 +61,23 @@ fun AppSettingsScreen(vm: AppViewModel, onShowGuide: () -> Unit, onBack: () -> U
                     RadioRow(m.label, selected = theme == m) { vm.prefs.setTheme(m) }
                 }
             }
+            SectionCard("Intercomunicador", R.drawable.ic_calendar_month) {
+                val autoTime by vm.prefs.autoSyncTime.collectAsStateWithLifecycle()
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Sincronizar fecha y hora al conectar", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Pone en el intercomunicador la hora del teléfono cada vez que te conectas (la que se imprime en los videos).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(checked = autoTime, onCheckedChange = vm.prefs::setAutoSyncTime)
+                }
+            }
             SectionCard("Clips", R.drawable.ic_content_cut) {
                 Text(
                     "Calidad elegida por defecto al crear un clip (se puede cambiar cada vez).",

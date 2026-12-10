@@ -174,7 +174,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             conn.state.map { it is ConnState.Ready }.distinctUntilChanged().collect { ready ->
                 if (ready) refresh()
-                else _list.update { if (it.files != null && it.offlineSince == null) it.copy(offlineSince = System.currentTimeMillis()) else it }
+                else timeSyncedThisConnection = false
+                if (!ready) _list.update { if (it.files != null && it.offlineSince == null) it.copy(offlineSince = System.currentTimeMillis()) else it }
             }
         }
     }
@@ -197,6 +198,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 refreshFreeSpace()
                 refreshBattery()
                 _autoRecording.value = quiet { api.currentValues()[2012] }
+                if (prefs.autoSyncTime.value && !timeSyncedThisConnection) {
+                    timeSyncedThisConnection = true
+                    syncDateTime(silent = true)
+                }
                 saveCatalog()
                 startWishedDownloads(files)
             } catch (e: Exception) {
@@ -504,13 +509,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun syncDateTime() {
+    /** Ya se sincronizó la hora en esta conexión (se repite al reconectar). */
+    private var timeSyncedThisConnection = false
+
+    fun syncDateTime(silent: Boolean = false) {
         viewModelScope.launch {
             val now = LocalDateTime.now()
             try {
                 val d = api.cmd(3005, str = now.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")))
                 val t = api.cmd(3006, str = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")))
-                toast(if (d.ok && t.ok) "Fecha y hora sincronizadas con el teléfono" else "Respuesta: fecha=${d.status}, hora=${t.status}")
+                AppLog.info("Hora sincronizada${if (silent) " (automático)" else ""}: fecha=${d.status}, hora=${t.status}")
+                if (!silent || !(d.ok && t.ok)) {
+                    toast(if (d.ok && t.ok) "Fecha y hora sincronizadas con el teléfono" else "Respuesta: fecha=${d.status}, hora=${t.status}")
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

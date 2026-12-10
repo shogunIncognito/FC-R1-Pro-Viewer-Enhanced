@@ -680,7 +680,8 @@ private fun DownloadsBanner(status: Map<String, DlStatus>, files: List<VideoFile
     val name = running?.let { e -> files.firstOrNull { it.fpath == e.key }?.name ?: e.key.substringAfterLast('\\') }
     val title = when (val st = running?.value) {
         is DlStatus.Running -> "Descargando · ${(st.progress * 100).toInt()} %" +
-            if (st.bytesPerSec > 0) " · ${String.format(ES, "%.1f", st.bytesPerSec / 1e6)} MB/s" else ""
+            (if (st.bytesPerSec > 0) " · ${String.format(ES, "%.1f", st.bytesPerSec / 1e6)} MB/s" else "") +
+            (if (st.bytesPerSec > 0) " · faltan ${formatDuration(((st.total - st.done) / st.bytesPerSec).toLong().coerceAtLeast(1))}" else "")
         is DlStatus.Retrying -> "Reintentando descarga (${st.attempt})"
         else -> "Descargas"
     }
@@ -690,6 +691,7 @@ private fun DownloadsBanner(status: Map<String, DlStatus>, files: List<VideoFile
         queued.takeIf { it > 0 }?.let { "$it en cola" },
         failed.takeIf { it > 0 }?.let { "$it con error" },
         "Se guardan en Galería › Movies/R1ProViewer; puedes apagar la pantalla.",
+        "Consejo: desconecta el Bluetooth del intercomunicador mientras descargas (se interfieren y baja la velocidad).",
     ).joinToString(" · ")
     NoticeCard(R.drawable.ic_download, title, detail) {
         (running?.value as? DlStatus.Running)?.let {

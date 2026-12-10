@@ -7,6 +7,7 @@ import com.r1proviewer.app.net.VideoFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 
 sealed interface DlStatus {
@@ -108,6 +109,16 @@ object Downloads {
     }
 
     fun dismissFailed(f: VideoFile) = _status.update { it - f.fpath }
+
+    // Avance por tramos de una descarga en paralelo (para reanudar): "inicio:fin:hecho;…"
+    internal fun parts(context: Context, f: VideoFile): String? = prefs(context).getString("parts_" + f.name, null)
+    internal fun setParts(context: Context, f: VideoFile, v: String?) =
+        prefs(context).edit().apply { if (v == null) remove("parts_" + f.name) else putString("parts_" + f.name, v) }.apply()
+
+    /** Espera a que no haya descargas activas (para no competir por el Wi-Fi). */
+    suspend fun awaitIdle() {
+        _status.first { m -> m.values.none { it is DlStatus.Running || it is DlStatus.Retrying } }
+    }
 
     // Archivos a medio bajar (para reanudar): nombre → content:// de MediaStore
     internal fun pendingUri(context: Context, f: VideoFile): String? = prefs(context).getString("pending_" + f.name, null)

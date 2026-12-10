@@ -41,6 +41,8 @@ class Thumbnails(private val api: NovatekApi, cacheDir: File, private val online
         // Sin conexión solo sirven las guardadas en disco (sin marcarla como fallida: se reintenta al conectar).
         if (bytes == null && !online()) return null
         if (bytes == null) {
+            // Mientras se descarga un video, las miniaturas nuevas esperan para no restarle velocidad.
+            com.r1proviewer.app.download.Downloads.awaitIdle()
             bytes = fetch(f)
             if (bytes != null) withContext(Dispatchers.IO) { runCatching { file.writeBytes(bytes) } }
         }
@@ -106,6 +108,7 @@ class Thumbnails(private val api: NovatekApi, cacheDir: File, private val online
         var bytes = withContext(Dispatchers.IO) { if (file.exists()) file.readBytes() else null }
         if (bytes == null && !online()) return null
         if (bytes == null) {
+            com.r1proviewer.app.download.Downloads.awaitIdle()
             bytes = try { api.photoExifThumb(f) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
             if (bytes == null) {
                 // Sin miniatura EXIF: foto completa, reducida a ~320 px.

@@ -32,6 +32,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -52,6 +55,8 @@ class DownloadService : Service() {
         private const val CHANNEL = "downloads"
         private const val NOTIF_ID = 42
         private const val MAX_ATTEMPTS = 8
+        /** Conexiones simultáneas por archivo (el servidor es frágil: no más de 2–3). */
+        private const val PARALLEL = 2
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -187,61 +192,114 @@ class DownloadService : Service() {
 
     @Volatile private var currentDone = 0L
 
+    /** Tramo del archivo que baja una conexión: [start, end) con [done] bytes ya escritos. */
+    private class Seg(val start: Long, val end: Long, done: Long) {
+        val done = java.util.concurrent.atomic.AtomicLong(done)
+        val complete get() = start + done.get() >= end
+    }
+
+    private fun encodeSegs(segs: List<Seg>) = segs.joinToString(";") { "${it.start}:${it.end}:${it.done.get()}" }
+
+    private fun decodeSegs(s: String?, size: Long): List<Seg>? = runCatching {
+        s!!.split(';').map { p -> p.split(':').let { Seg(it[0].toLong(), it[1].toLong(), it[2].toLong()) } }
+    }.getOrNull()?.takeIf { segs ->
+        // Válido solo si los tramos son contiguos y terminan justo al final del archivo.
+        segs.isNotEmpty() && segs.last().end == size && segs.zipWithNext().all { (a, b) -> a.end == b.start }
+    }
+
+    /**
+     * Baja el archivo con hasta [PARALLEL] conexiones a la vez (cada una un tramo, por Range) y escribe
+     * cada tramo en su posición. El avance de cada tramo se guarda para reanudar si se corta.
+     */
     private suspend fun downloadOne(f: VideoFile, client: OkHttpClient) {
         val uri = obtainTarget(f)
         contentResolver.openFileDescriptor(uri, "rw")!!.use { pfd ->
             FileOutputStream(pfd.fileDescriptor).use { fos ->
                 val ch = fos.channel
-                var have = ch.size()
-                if (have > f.size) { ch.truncate(0); have = 0 }
-                if (have < f.size) {
-                    val req = Request.Builder().url(f.url)
-                        .apply { if (have > 0) header("Range", "bytes=$have-") }
-                        .build()
-                    client.newCall(req).execute().use { r ->
-                        when {
-                            r.code == 206 -> Unit
-                            r.code == 200 -> if (have > 0) { ch.truncate(0); have = 0 } // el servidor no reanuda
-                            else -> throw HttpStatusException(r.code)
+                val segs = decodeSegs(Downloads.parts(this, f), f.size) ?: run {
+                    // Sin tramos guardados: se continúa desde lo ya escrito (formato antiguo, contiguo).
+                    var have = ch.size()
+                    if (have > f.size) { ch.truncate(0); have = 0 }
+                    val rest = f.size - have
+                    if (rest > 32L * 1024 * 1024 && PARALLEL > 1) {
+                        val step = rest / PARALLEL
+                        (0 until PARALLEL).map { i ->
+                            val st = have + i * step
+                            Seg(st, if (i == PARALLEL - 1) f.size else st + step, 0)
                         }
-                        ch.position(have)
-                        val input = r.body!!.byteStream()
-                        val buf = ByteArray(256 * 1024)
-                        var lastUi = 0L
-                        var speedMark = System.nanoTime() to have
+                    } else listOf(Seg(have, f.size, 0))
+                }
+                Downloads.setParts(this, f, encodeSegs(segs))
+                // Hecho = lo anterior al primer tramo (ya completo) + lo avanzado en cada tramo.
+                fun totalDone() = segs.first().start + segs.sumOf { it.done.get() }
+                val doneAtStart = totalDone()
+                val t0 = System.nanoTime()
+                kotlinx.coroutines.coroutineScope {
+                    val ui = launch {
+                        var mark = System.nanoTime() to totalDone()
                         var bps = 0.0
                         while (true) {
-                            scope.ensureActive()
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            val bb = ByteBuffer.wrap(buf, 0, n)
-                            while (bb.hasRemaining()) ch.write(bb)
-                            have += n
-                            currentDone = have
+                            delay(700)
                             val now = System.nanoTime()
-                            if (now - lastUi > 700_000_000L) {
-                                val (t0, b0) = speedMark
-                                if (now - t0 > 2_000_000_000L) {
-                                    bps = (have - b0) / ((now - t0) / 1e9)
-                                    speedMark = now to have
-                                }
-                                lastUi = now
-                                Downloads.update(f, DlStatus.Running(have, f.size, bps))
-                                val left = Downloads.pendingCount()
-                                notify(
-                                    "${f.name} · ${have * 100 / f.size} %" + if (left > 0) " · $left en cola" else "",
-                                    have.toFloat() / f.size,
-                                )
+                            val have = totalDone()
+                            currentDone = have
+                            if (now - mark.first > 2_000_000_000L) {
+                                bps = (have - mark.second) / ((now - mark.first) / 1e9)
+                                mark = now to have
                             }
+                            Downloads.setParts(this@DownloadService, f, encodeSegs(segs))
+                            Downloads.update(f, DlStatus.Running(have, f.size, bps))
+                            val left = Downloads.pendingCount()
+                            notify(
+                                "${f.name} · ${have * 100 / f.size} %" + (if (bps > 0) " · ${"%.1f".format(bps / 1e6)} MB/s" else "") +
+                                    if (left > 0) " · $left en cola" else "",
+                                have.toFloat() / f.size,
+                            )
                         }
                     }
+                    try {
+                        segs.filter { !it.complete }.map { seg ->
+                            async(Dispatchers.IO) { fetchSegment(client, f, ch, seg) { isActive } }
+                        }.awaitAll()
+                    } finally {
+                        ui.cancel()
+                        Downloads.setParts(this@DownloadService, f, encodeSegs(segs))
+                    }
                 }
-                if (ch.size() < f.size) throw IOException("Descarga incompleta (${ch.size()} de ${f.size} bytes)")
+                if (segs.any { !it.complete }) throw IOException("Descarga incompleta")
+                val secs = (System.nanoTime() - t0) / 1e9
+                val got = totalDone() - doneAtStart
+                com.r1proviewer.app.AppLog.info(
+                    "Velocidad de descarga ${f.name}: ${"%.2f".format(got / 1e6 / secs.coerceAtLeast(0.1))} MB/s " +
+                        "(${segs.size} conexión(es), ${got / 1_000_000} MB en ${secs.toInt()} s)",
+                )
             }
         }
         // Completo: se publica en la galería.
         contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         Downloads.setPendingUri(this, f, null)
+        Downloads.setParts(this, f, null)
+    }
+
+    private fun fetchSegment(client: OkHttpClient, f: VideoFile, ch: java.nio.channels.FileChannel, seg: Seg, alive: () -> Boolean) {
+        val from = seg.start + seg.done.get()
+        val req = Request.Builder().url(f.url).header("Range", "bytes=$from-${seg.end - 1}").build()
+        client.newCall(req).execute().use { r ->
+            if (r.code != 206) throw HttpStatusException(r.code)
+            val input = r.body!!.byteStream()
+            val buf = ByteArray(256 * 1024)
+            var pos = from
+            while (pos < seg.end) {
+                if (!alive()) throw CancellationException() // "Cancelar descargas" corta enseguida
+                val n = input.read(buf, 0, minOf(buf.size.toLong(), seg.end - pos).toInt())
+                if (n < 0) break
+                val bb = ByteBuffer.wrap(buf, 0, n)
+                var p = pos
+                while (bb.hasRemaining()) p += ch.write(bb, p)
+                pos += n
+                seg.done.addAndGet(n.toLong())
+            }
+        }
     }
 
     /** Archivo de destino en MediaStore (pendiente hasta terminar). Reutiliza el parcial si existe. */

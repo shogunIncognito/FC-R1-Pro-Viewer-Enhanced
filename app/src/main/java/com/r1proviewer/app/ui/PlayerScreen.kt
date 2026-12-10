@@ -191,6 +191,12 @@ fun PlayerScreen(
         // Streaming progresivo por el cliente HTTP vinculado al Wi-Fi del intercomunicador.
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(vm.conn.client)))
+            // Empieza (y se reanuda tras adelantar) con ~1–2 s cargados en vez de 2,5–5 s.
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000)
+                    .build(),
+            )
             .build().apply {
                 setMediaItems(
                     playlist.map { MediaItem.Builder().setUri(it.url).setMediaId(it.fpath).build() },
